@@ -40,18 +40,17 @@
     <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png?v=5" />
     <link rel="icon" type="image/png" sizes="16x16" href="img/favicon-16.png?v=5" />
     <link rel="apple-touch-icon" sizes="180x180" href="img/apple-touch-icon.png?v=5" />
-    <link
-      rel="preload"
-      as="image"
-      href="img/vibefinder-logo.png?v=7"
-      fetchpriority="high"
-    />
-    <link rel="stylesheet" href="css/style.css?v=94" />
+    <link rel="preload" as="image" href="img/moon/moon-map.webp?v=1" />
+    <link rel="stylesheet" href="css/style.css?v=113" />
+    <link rel="preload" as="script" href="js/vendor/gsap.min.js?v=1" />
+    <link rel="preload" as="script" href="js/vendor/howler.min.js?v=1" />
+    <link rel="modulepreload" href="js/app.js?v=81" />
   </head>
   <body>
     <div class="page-shell">
 
       <canvas id="sky-canvas" class="sky-canvas" aria-hidden="true"></canvas>
+      <canvas id="home-cosmos" class="home-cosmos" aria-hidden="true"></canvas>
 
       <section id="home-screen" class="screen active">
         <div class="home-main">
@@ -123,48 +122,14 @@
           </header>
 
           <div class="hero-wrap">
-            <div class="hero-visual">
-              <span class="hero-logo" aria-hidden="true">
-                <span class="home-logo__scene">
-                  <img
-                    class="home-logo__face"
-                    src="img/vibefinder-logo.png?v=7"
-                    alt=""
-                    width="1299"
-                    height="1211"
-                    decoding="async"
-                    fetchpriority="high"
-                  />
-                  <img
-                    class="home-logo__face home-logo__face--back"
-                    src="img/vibefinder-logo.png?v=7"
-                    alt=""
-                    width="1299"
-                    height="1211"
-                    decoding="async"
-                    fetchpriority="low"
-                  />
-                </span>
-              </span>
-            </div>
             <h1>Найди свою <span class="hero-word-accent">атмосферу</span></h1>
             <p class="subtitle">14 вайбов. 14 разных миров.</p>
             <div class="hero-actions">
-              <button id="start-btn" class="primary-btn">
+              <button id="start-btn" class="primary-btn" type="button">
                 <span class="control-label">Поиск</span>
-              </button>
-              <button id="explore-vibes-btn" class="explore-btn" type="button">
-                <span class="control-label">Каталог</span>
               </button>
             </div>
           </div>
-
-          <section id="vibe-catalog" class="vibe-catalog" aria-labelledby="catalog-title">
-            <div class="catalog-head">
-              <h2 id="catalog-title" class="catalog-title">Каталог тем:</h2>
-            </div>
-            <div id="vibe-list" class="vibe-list"></div>
-          </section>
 
         </div>
 
@@ -226,7 +191,33 @@
           <div class="vibe-divider" aria-hidden="true"></div>
 
           <div class="vibe-game" id="vibe-game" hidden>
-            <div class="tetris-box">
+            <div class="match3-box" id="match3-box" hidden>
+              <div class="match3-hud">
+                <div class="match3-stats">
+                  <div class="match3-stat">
+                    <span class="match3-stat__label">ОЧКИ</span>
+                    <span class="match3-stat__value" id="match3-score">0</span>
+                  </div>
+                  <span class="match3-combo" id="match3-combo" hidden>×1</span>
+                  <div class="match3-stat match3-stat--best">
+                    <span class="match3-stat__label">РЕКОРД</span>
+                    <span class="match3-stat__value" id="match3-best">0</span>
+                  </div>
+                </div>
+                <button id="match3-restart-btn" class="match3-restart" type="button">Заново</button>
+              </div>
+              <canvas
+                id="match3-canvas"
+                width="480"
+                height="480"
+                tabindex="0"
+                aria-label="Три в ряд"
+                aria-describedby="match3-hint"
+              ></canvas>
+              <p class="match3-hint" id="match3-hint">Меняй местами соседние огни и собирай линии из трёх и больше. С клавиатуры — стрелки и Enter.</p>
+              <p class="match3-status" id="match3-status" role="status" aria-live="polite"></p>
+            </div>
+            <div class="tetris-box" id="tetris-box">
               <canvas
                 id="tetris-canvas"
                 width="200"
@@ -285,6 +276,9 @@
       <span class="cinematic-intro__grain"></span>
     </div>
 
-    <script type="module" src="js/app.js?v=56"></script>
+    <script defer src="js/vendor/gsap.min.js?v=1"></script>
+    <script defer src="js/vendor/howler.min.js?v=1"></script>
+    <script defer src="js/vendor/confetti.browser.min.js?v=1"></script>
+    <script type="module" src="js/app.js?v=81"></script>
   </body>
 </html>

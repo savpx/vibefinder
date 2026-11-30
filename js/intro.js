@@ -1,4 +1,6 @@
 
+import { motion } from './motion.js?v=2';
+
 const STORAGE_KEY = 'vibefinder:entrance:v1';
 
 const FULL_HOLD_MS = 850; 
@@ -48,16 +50,113 @@ function forcedMode() {
   return null;
 }
 
+function playGsapIntro(veil, mode) {
+  const gsap = motion.gsap;
+  const bloom = veil.querySelector('.cinematic-intro__bloom');
+  const vignette = veil.querySelector('.cinematic-intro__vignette');
+  const grain = veil.querySelector('.cinematic-intro__grain');
+  const full = mode === 'full';
+  const hold = (full ? FULL_HOLD_MS : SHORT_HOLD_MS) / 1000;
+  const fade = (full ? FULL_FADE_MS : SHORT_FADE_MS) / 1000;
+  let finished = false;
+  let timeline = null;
+  const listeners = [];
+
+  const removeListeners = () => {
+    listeners.forEach(({ target, type, handler, options }) => {
+      target.removeEventListener(type, handler, options);
+    });
+    listeners.length = 0;
+  };
+
+  const settle = () => {
+    if (finished) return;
+    finished = true;
+    if (timeline) {
+      timeline.kill();
+      timeline = null;
+    }
+    removeListeners();
+    root.dataset.intro = 'done';
+    veil.style.removeProperty('opacity');
+    veil.style.removeProperty('visibility');
+  };
+
+  const reveal = (skip = false) => {
+    if (finished) return;
+    if (timeline) {
+      timeline.kill();
+      timeline = null;
+    }
+    gsap.to(veil, {
+      autoAlpha: 0,
+      duration: skip ? SKIP_FADE_MS / 1000 : fade,
+      ease: 'power2.inOut',
+      onComplete: settle,
+    });
+  };
+
+  const skip = () => reveal(true);
+  const listen = (target, type, handler, options) => {
+    target.addEventListener(type, handler, options);
+    listeners.push({ target, type, handler, options });
+  };
+
+  listen(window, 'pointerdown', skip, { passive: true });
+  listen(window, 'keydown', skip, { passive: true });
+  listen(window, 'touchstart', skip, { passive: true });
+  listen(window, 'wheel', skip, { passive: true });
+  listen(document, 'visibilitychange', () => {
+    if (document.hidden) settle();
+  });
+  listen(window, 'pagehide', settle);
+
+  gsap.set(veil, { autoAlpha: 1 });
+  if (bloom) gsap.set(bloom, { opacity: 0, scale: full ? 0.72 : 0.9 });
+  if (vignette) gsap.set(vignette, { opacity: 0 });
+  if (grain) gsap.set(grain, { opacity: 0 });
+
+  timeline = gsap.timeline({ onComplete: settle });
+  if (bloom) {
+    timeline.to(bloom, {
+      opacity: full ? 0.5 : 0.45,
+      scale: full ? 1.12 : 1.04,
+      duration: full ? 1.9 : 0.42,
+      ease: 'power3.out',
+    }, 0);
+  }
+  if (vignette) {
+    timeline.to(vignette, {
+      opacity: full ? 1 : 0.6,
+      duration: full ? 0.7 : 0.36,
+      ease: 'power2.out',
+    }, 0);
+  }
+  if (grain) {
+    timeline.to(grain, {
+      opacity: full ? 0.22 : 0.18,
+      duration: full ? 1.2 : 0.42,
+      ease: 'power2.out',
+    }, 0);
+  }
+  timeline.to(veil, {
+    autoAlpha: 0,
+    duration: fade,
+    ease: 'power2.inOut',
+  }, hold);
+}
+
 export function initCinematicIntro() {
   const veil = document.getElementById('cinematic-intro');
-  if (!veil) return;
+  if (!veil) return 'none';
 
-  if (root.dataset.intro === 'none') return;
+  if (root.dataset.intro === 'none') return 'none';
 
   const forced = forcedMode();
   if (!forced && prefersReducedMotion()) {
     root.dataset.intro = 'none';
-    return;
+    motion.introMode = 'none';
+    return 'none';
   }
 
   const mode = forced
@@ -65,11 +164,18 @@ export function initCinematicIntro() {
 
   if (mode === 'none') {
     root.dataset.intro = 'none';
-    return;
+    motion.introMode = 'none';
+    return 'none';
   }
 
   root.dataset.intro = mode;
+  motion.introMode = mode;
   if (!forced) markVisited();
+
+  if (motion.enabled && window.gsap) {
+    playGsapIntro(veil, mode);
+    return mode;
+  }
 
   let activeFade = mode === 'full' ? FULL_FADE_MS : SHORT_FADE_MS;
   let holdTimer = null;
@@ -135,4 +241,6 @@ export function initCinematicIntro() {
   } else {
     reveal();
   }
+
+  return mode;
 }

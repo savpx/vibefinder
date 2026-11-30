@@ -1,68 +1,38 @@
+/*
+ * 2D moon fallback.
+ *
+ * The home screen uses the WebGL moon in js/moon3d.js. This module stays as the
+ * no-WebGL fallback and is still mounted while the survey/creation screens are
+ * visible: a black canvas with the pre-rendered crimson moon, pointer parallax,
+ * and a very slow float. There are no stars or particle animations.
+ */
 
 let canvas = null;
 let ctx = null;
 let rafId = 0;
 let running = false;
 let active = false;
+let suppressed = false;
 
 let dpr = 1;
 let width = 0;
 let height = 0;
 
-let stars = [];
-let particles = [];
-let seededWidth = 0;
-let seededHeight = 0;
+let moonImage = null;
+let moonVisible = true;
+let pointerX = 0;
+let pointerY = 0;
+let pointerSmoothX = 0;
+let pointerSmoothY = 0;
+let homeScroll = 0;
+let wheelTarget = 0;
+let wheelOffset = 0;
 
 let lastTime = 0;
 const reduceQuery = typeof window.matchMedia === 'function'
   ? window.matchMedia('(prefers-reduced-motion: reduce)')
   : null;
 let reduce = false;
-
-const MAX_STARS = 420;
-const MIN_STARS = 120;
-const MAX_PARTICLES = 42;
-const MIN_PARTICLES = 12;
-const TAU = Math.PI * 2;
-
-/*
- * The sky borrows the crimson palette of the "Vibe Finder" wordmark and the
- * "Каталог тем" heading, so the background and the two gradient headings read
- * as one visual system. 20% of every seeded group takes a colour from that
- * palette; the remaining 80% stay white/grey exactly as before.
- *
- * The accent count is computed from the group size, so the ratio is exact
- * rather than merely expected — important because a phone seeds as few as 12
- * motes, where a random 20% could easily swing to 33%. Accents are spread
- * evenly through the array; since positions are random, the pattern is
- * invisible. All five palette stops are kept for fidelity, with the bright
- * crimson repeated so most accents stay clearly visible on black.
- */
-const CRIMSON_RATIO = 0.2;
-const CRIMSON_TINTS = [
-  'rgba(255, 100, 124, 1)', // #ff647c soft pink-red
-  'rgba(229, 46, 88, 1)',   // #e52e58 crimson
-  'rgba(229, 46, 88, 1)',   // #e52e58 crimson (doubled: the signature hue)
-  'rgba(165, 29, 80, 1)',   // #a51d50 rich raspberry
-  'rgba(155, 18, 60, 1)',   // #9b123c dark wine red
-  'rgba(74, 7, 27, 1)',     // #4a071b deep burgundy
-];
-
-/* Flags exactly `count * CRIMSON_RATIO` entries, spaced evenly through the
-   group, so the crimson share never drifts with the viewport size. */
-function crimsonFlags(count) {
-  const flags = new Array(count).fill(false);
-  const accent = Math.max(1, Math.round(count * CRIMSON_RATIO));
-  for (let k = 0; k < accent; k += 1) {
-    flags[Math.floor(((k + 0.5) * count) / accent)] = true;
-  }
-  return flags;
-}
-
-function rand(min, max) {
-  return min + Math.random() * (max - min);
-}
 
 function prefersReduce() {
   const forced = document.documentElement.dataset.motion;
@@ -71,144 +41,59 @@ function prefersReduce() {
   return Boolean(reduceQuery && reduceQuery.matches);
 }
 
-function starTint() {
-  const roll = Math.random();
-  if (roll < 0.9) return 'rgba(255, 255, 255, 1)';
-  if (roll < 0.97) return 'rgba(200, 204, 212, 1)';
-  return 'rgba(150, 155, 164, 1)';
+function onPointerMove(event) {
+  pointerX = (event.clientX / Math.max(width, 1) - 0.5) * 2;
+  pointerY = (event.clientY / Math.max(height, 1) - 0.5) * 2;
 }
 
-/*
- * Stars only use the brighter half of the palette: the deep burgundy and the
- * darkest wine red are too close to black to register as "a coloured star" at
- * one or two pixels, and they would read as missing lights instead. The soft
- * dust motes, which are dim by design, cycle through the full palette.
- */
-const CRIMSON_STAR_STOPS = 4;
-
-function crimsonTint(order, stops) {
-  return CRIMSON_TINTS[order % (stops || CRIMSON_TINTS.length)];
+function onTouchMove(event) {
+  const touch = event.touches[0];
+  if (!touch) return;
+  pointerX = (touch.clientX / Math.max(width, 1) - 0.5) * 2;
+  pointerY = (touch.clientY / Math.max(height, 1) - 0.5) * 2;
 }
 
-function seed() {
-  const area = Math.max(width * height, 1);
-
-  const starCount = Math.round(
-    Math.min(MAX_STARS, Math.max(MIN_STARS, area / 8200)),
-  );
-  stars = new Array(starCount);
-  const starAccents = crimsonFlags(starCount);
-  let starOrder = 0;
-  for (let i = 0; i < starCount; i += 1) {
-    const depth = rand(0.32, 1);
-    const bright = Math.random() < 0.06;
-    // One in five stars joins the crimson palette; the rest keep the original
-    // white/grey tints, so the field stays mostly neutral.
-    const crimson = starAccents[i];
-    const order = crimson ? starOrder++ : 0;
-    stars[i] = {
-      x: Math.random() * width,
-      y: Math.random() * height,
-      radius: (bright ? rand(1.8, 2.6) : rand(0.8, 1.7)) * (0.8 + depth * 0.5),
-      baseAlpha: rand(0.6, 1) * (0.75 + depth * 0.35),
-      vx: rand(-2.4, 2.4) * depth,
-      vy: rand(-9, -2.4) * depth,
-      swayX: rand(0.15, 0.75) * depth,
-      phase: Math.random() * Math.PI * 2,
-      swaySpeed: rand(0.08, 0.22),
-      twinkle: Math.random() < 0.45,
-      twinkleSpeed: rand(0.35, 1.15),
-      tint: crimson ? crimsonTint(order, CRIMSON_STAR_STOPS) : starTint(),
-    };
-  }
-
-  const pCount = Math.round(
-    Math.min(MAX_PARTICLES, Math.max(MIN_PARTICLES, area / 62000)),
-  );
-  particles = new Array(pCount);
-  const particleAccents = crimsonFlags(pCount);
-  let particleOrder = 0;
-  for (let i = 0; i < pCount; i += 1) {
-    const depth = rand(0.35, 1);
-    // Same one-in-five rule as the stars: 20% of the drifting motes take a
-    // crimson tint, the rest stay in the original white/grey range.
-    const crimson = particleAccents[i];
-    const order = crimson ? particleOrder++ : 0;
-    particles[i] = {
-      x: Math.random() * width,
-      y: Math.random() * height,
-      radius: rand(0.7, 2) * (0.7 + depth * 0.6),
-      // Crimson sits far lower in luminance than white, so the accent motes get
-      // a small alpha lift to stay perceptible at the same on-screen size.
-      alpha: (crimson ? 1.55 : 1) * rand(0.05, 0.18) * (0.6 + depth * 0.6),
-      vx: rand(-5, 5) * (0.5 + depth * 0.6),
-      vy: rand(-12, -2.5) * (0.5 + depth * 0.6),
-      tint: crimson
-        ? crimsonTint(order)
-        : (Math.random() < 0.7 ? 'rgba(214, 216, 222, 1)' : 'rgba(168, 172, 180, 1)'),
-    };
-  }
+function onWheel(event) {
+  if (document.querySelector('.page-shell')?.dataset.activeScreen !== 'home') return;
+  wheelTarget = Math.max(-1, Math.min(1, wheelTarget - event.deltaY * 0.00022));
 }
 
-function wrap(p) {
-  const pad = 6;
-  if (p.y < -pad) p.y = height + pad;
-  else if (p.y > height + pad) p.y = -pad;
-  if (p.x < -pad) p.x = width + pad;
-  else if (p.x > width + pad) p.x = -pad;
+function onHomeScroll() {
+  const home = document.getElementById('home-screen');
+  if (!home) return;
+  const max = Math.max(1, home.scrollHeight - home.clientHeight);
+  homeScroll = Math.min(1, Math.max(0, home.scrollTop / max));
+}
+
+function drawMoon(shiftX, shiftY, time) {
+  if (!moonImage || !moonImage.complete || !moonVisible) return;
+  const radius = height * 0.52;
+  const size = radius * 2;
+  const x = width / 2 - radius + shiftX * 0.7 + Math.sin(time * 0.07) * 5;
+  const y = height - radius * 0.94 + shiftY * 0.7 + Math.cos(time * 0.05) * 4;
+  ctx.save();
+  ctx.globalAlpha = 0.94;
+  ctx.drawImage(moonImage, x, y, size, size);
+  ctx.restore();
 }
 
 function draw(dt, time) {
   if (!ctx) return;
   ctx.clearRect(0, 0, width, height);
 
-  // fillStyle assignments are the expensive part of a per-shape loop, so the
-  // current tint is tracked and only written when it actually changes.
-  let tint = '';
+  pointerSmoothX += (pointerX - pointerSmoothX) * Math.min(1, dt * 7 + 0.05);
+  pointerSmoothY += (pointerY - pointerSmoothY) * Math.min(1, dt * 7 + 0.05);
+  wheelOffset += (wheelTarget - wheelOffset) * Math.min(1, dt * 5 + 0.04);
+  const shiftX = pointerSmoothX * 11 + wheelOffset * 16;
+  const shiftY = pointerSmoothY * 7 - homeScroll * 24 - wheelOffset * 46;
 
-  for (let i = 0; i < particles.length; i += 1) {
-    const p = particles[i];
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    wrap(p);
-    if (p.tint !== tint) {
-      tint = p.tint;
-      ctx.fillStyle = tint;
-    }
-    ctx.globalAlpha = p.alpha;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.radius, 0, TAU);
-    ctx.fill();
-  }
-
-  for (let i = 0; i < stars.length; i += 1) {
-    const s = stars[i];
-    s.x += (s.vx + Math.sin(time * s.swaySpeed + s.phase) * s.swayX) * dt;
-    s.y += s.vy * dt;
-    wrap(s);
-
-    let alpha = s.baseAlpha;
-    if (s.twinkle) {
-      alpha *= 0.6 + 0.4 * (Math.sin(time * s.twinkleSpeed + s.phase) * 0.5 + 0.5);
-    }
-
-    if (s.tint !== tint) {
-      tint = s.tint;
-      ctx.fillStyle = tint;
-    }
-    ctx.globalAlpha = alpha;
-    ctx.beginPath();
-    ctx.arc(s.x, s.y, s.radius, 0, TAU);
-    ctx.fill();
-  }
-
-  ctx.globalAlpha = 1;
+  drawMoon(shiftX, shiftY, time);
 }
 
 function frame(now) {
   if (!running) return;
   if (!lastTime) lastTime = now;
-  const dt = Math.min((now - lastTime) / 1000, 0.05); 
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
   lastTime = now;
   draw(dt, now / 1000);
   rafId = window.requestAnimationFrame(frame);
@@ -248,28 +133,13 @@ function resize() {
   canvas.style.width = `${width}px`;
   canvas.style.height = `${height}px`;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-  // Mobile browsers fire resize whenever the URL bar slides in or out, which
-  // only changes the viewport height by a few percent. Reseeding on every one
-  // of those events made the whole star field visibly jump, so the field is
-  // rebuilt only on a meaningful size change.
-  const sizeShift = seededWidth > 0
-    ? Math.abs(width - seededWidth) / seededWidth
-      + Math.abs(height - seededHeight) / seededHeight
-    : 1;
-  if (sizeShift > 0.15 || !stars.length) {
-    seededWidth = width;
-    seededHeight = height;
-    seed();
-  }
-
   if (reduce) drawStatic();
 }
 
 function onVisibility() {
   if (document.hidden) {
     stop();
-  } else if (active && !reduce) {
+  } else if (active && !suppressed && !reduce) {
     start();
   }
 }
@@ -283,7 +153,7 @@ function onReduceChange() {
   if (reduce) {
     stop();
     drawStatic();
-  } else if (active && !document.hidden) {
+  } else if (active && !suppressed && !document.hidden) {
     start();
   }
 }
@@ -304,6 +174,26 @@ export function initSky() {
   ctx = canvas.getContext('2d', { alpha: true });
   if (!ctx) return;
 
+  moonImage = new Image();
+  moonImage.decoding = 'async';
+  moonImage.src = 'img/moon/moon-disc.webp?v=1';
+  moonImage.onload = () => {
+    if (reduce) drawStatic();
+  };
+
+  window.addEventListener('pointermove', onPointerMove, { passive: true });
+  window.addEventListener('touchmove', onTouchMove, { passive: true });
+  window.addEventListener('wheel', onWheel, { passive: true });
+  document.getElementById('home-screen')?.addEventListener('scroll', onHomeScroll, { passive: true });
+  window.addEventListener('vibefinder:screen', (event) => {
+    moonVisible = event.detail?.screen === 'home';
+    if (!moonVisible) {
+      wheelTarget = 0;
+      wheelOffset = 0;
+    }
+    if (reduce) drawStatic();
+  });
+
   reduce = prefersReduce();
   if (reduceQuery) {
     if (typeof reduceQuery.addEventListener === 'function') {
@@ -319,14 +209,23 @@ export function initSky() {
 
   resize();
 
-  if (active && !document.hidden && !reduce) start();
+  if (active && !document.hidden && !reduce && !suppressed) start();
 }
 
 export function setSkyActive(isActive) {
   active = Boolean(isActive);
-  if (active && !document.hidden) {
+  if (active && !document.hidden && !suppressed) {
     start();
   } else {
     stop();
+  }
+}
+
+export function setSkySuppressed(isSuppressed) {
+  suppressed = Boolean(isSuppressed);
+  if (suppressed) {
+    stop();
+  } else if (active && !document.hidden && !reduce) {
+    start();
   }
 }

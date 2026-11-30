@@ -1,11 +1,15 @@
 
 import { questions } from './data/questions.js?v=43';
-import { vibeThemes, vibeShareSlugs, vibeKeysByShareSlug } from './data/themes.js?v=43';
-import { rankVibes, selectNextQuestion, questionIndexById } from './data/scoring.js?v=45';
-import { initI18n, translateText, closeLanguageOptions } from './i18n/index.js?v=50';
-import { initCinematicIntro } from './intro.js?v=43';
-import { initSky, setSkyActive } from './sky.js?v=45';
+import { vibeThemes, vibeShareSlugs, vibeKeysByShareSlug } from './data/themes.js?v=44';
+import { rankVibes, selectNextQuestion, questionIndexById } from './data/scoring.js?v=46';
+import { initI18n, translateText, closeLanguageOptions } from './i18n/index.js?v=51';
+import { initCinematicIntro } from './intro.js?v=45';
+import { initSky, setSkyActive } from './sky.js?v=53';
+import { initMoon3D } from './moon3d.js?v=7';
+import { createMatch3Game } from './games/match3.js?v=3';
+import { initMotion, stopMotionTimeline } from './motion.js?v=2';
 
+const motionState = initMotion();
 initCinematicIntro();
 
 const screens = {
@@ -49,13 +53,21 @@ let swipeTimer = null;
 const themeName = document.getElementById('theme-name');
 const themeDescription = document.getElementById('theme-description');
 const vibeGame = document.getElementById('vibe-game');
+const tetrisBox = document.getElementById('tetris-box');
 const tetrisCanvas = document.getElementById('tetris-canvas');
+const match3Box = document.getElementById('match3-box');
+const match3Canvas = document.getElementById('match3-canvas');
+const match3Score = document.getElementById('match3-score');
+const match3Best = document.getElementById('match3-best');
+const match3Combo = document.getElementById('match3-combo');
+const match3Status = document.getElementById('match3-status');
+const match3RestartBtn = document.getElementById('match3-restart-btn');
 const vibeQuoteText = document.getElementById('vibe-quote-text');
 const tetrisGameOver = document.getElementById('tetris-game-over');
 const tetrisRestartBtn = document.getElementById('tetris-restart-btn');
 const vibeDevelopment = document.getElementById('vibe-development');
 
-const READY_VIBES = new Set(['night']);
+const READY_VIBES = new Set(['night', 'cosmos']);
 
 const VIBE_PALETTES = Object.values(vibeThemes).map((vibe) => vibe.palette);
 const reducedMotionQuery = typeof window.matchMedia === 'function'
@@ -80,15 +92,15 @@ const state = {
 const UI_CLICK_VOLUME = 0.09;
 const TRANSITION_VOLUME = 0.11;
 
-const TRANSITION_FORM_MS = 3000;      
-const TRANSITION_HOLD_MS = 3500;      
-const TRANSITION_DISSOLVE_MS = 1500;  
+const TRANSITION_FORM_MS = 2200;      
+const TRANSITION_HOLD_MS = 1400;      
+const TRANSITION_DISSOLVE_MS = 900;   
 const TRANSITION_TOTAL_MS = TRANSITION_FORM_MS + TRANSITION_HOLD_MS; 
 const TRANSITION_REVEAL_MS = TRANSITION_DISSOLVE_MS - 80; 
-const TRANSITION_REDUCED_FORM_MS = 900;
-const TRANSITION_REDUCED_DISSOLVE_MS = 600;
-const TRANSITION_LINE_BASE_DELAY_MS = 700;
-const TRANSITION_LINE_STEP_MS = 110;
+const TRANSITION_REDUCED_FORM_MS = 700;
+const TRANSITION_REDUCED_DISSOLVE_MS = 450;
+const TRANSITION_LINE_BASE_DELAY_MS = 600;
+const TRANSITION_LINE_STEP_MS = 90;
 
 const TRANSITION_STAR_PATTERN = [
   [0.50, 0.12], 
@@ -106,9 +118,23 @@ const TRANSITION_LINKS = [
 const AUDIO_VERSION = 37;
 const UI_CLICK_SRC = 'audio/ui/ui-click.mp3';
 const TRANSITION_SRC = 'audio/ui/transition.mp3';
-const audioVolumeFades = new WeakMap();
-const uiButtonAudio = new Audio(`${UI_CLICK_SRC}?v=${AUDIO_VERSION}`);
-const transitionAudio = new Audio(`${TRANSITION_SRC}?v=${AUDIO_VERSION}`);
+const canUseHowler = typeof window.Howl === 'function';
+const uiButtonAudio = canUseHowler
+  ? new window.Howl({
+    src: [`${UI_CLICK_SRC}?v=${AUDIO_VERSION}`],
+    preload: true,
+    volume: UI_CLICK_VOLUME,
+    pool: 4,
+  })
+  : null;
+const transitionAudio = canUseHowler
+  ? new window.Howl({
+    src: [`${TRANSITION_SRC}?v=${AUDIO_VERSION}`],
+    preload: false,
+    volume: TRANSITION_VOLUME,
+    pool: 1,
+  })
+  : null;
 const constellationEl = document.getElementById('constellation');
 const constellationStarsEl = constellationEl
   ? constellationEl.querySelector('.constellation__stars')
@@ -121,58 +147,11 @@ let vibeRevealTimer = null;
 let creationSequence = 0;
 let revealCleanupTimer = null;
 
-function fadeAudioVolume(audio, targetVolume, duration) {
-  const activeFade = audioVolumeFades.get(audio);
-  if (activeFade !== undefined) window.clearInterval(activeFade);
-  const startVolume = audio.volume;
-  const startTime = performance.now();
-  const fade = window.setInterval(() => {
-    const progress = Math.min((performance.now() - startTime) / duration, 1);
-    audio.volume = startVolume + (targetVolume - startVolume) * progress;
-    if (progress === 1) {
-      window.clearInterval(fade);
-      audioVolumeFades.delete(audio);
-    }
-  }, 32);
-  audioVolumeFades.set(audio, fade);
-}
-
-uiButtonAudio.preload = 'auto';
-uiButtonAudio.load();
-uiButtonAudio.volume = UI_CLICK_VOLUME;
-transitionAudio.preload = 'none';
-transitionAudio.volume = TRANSITION_VOLUME;
-transitionAudio.muted = false;
-let transitionFadeOutStarted = false;
-let transitionPlayToken = 0;
-
 function stopTransitionAudio() {
-  const fade = audioVolumeFades.get(transitionAudio);
-  if (fade !== undefined) {
-    window.clearInterval(fade);
-    audioVolumeFades.delete(transitionAudio);
-  }
-  if (!transitionAudio.paused) transitionAudio.pause();
-  try { transitionAudio.currentTime = 0; } catch (error) {}
-  transitionAudio.muted = false;
-  transitionAudio.volume = TRANSITION_VOLUME;
-  transitionFadeOutStarted = false;
+  if (!transitionAudio) return;
+  transitionAudio.stop();
+  transitionAudio.volume(TRANSITION_VOLUME);
 }
-
-transitionAudio.addEventListener('timeupdate', () => {
-  if (transitionAudio.muted) return;
-  if (!Number.isFinite(transitionAudio.duration)) return;
-  const remaining = transitionAudio.duration - transitionAudio.currentTime;
-  if (!transitionFadeOutStarted && remaining <= 1.1) {
-    transitionFadeOutStarted = true;
-    fadeAudioVolume(transitionAudio, 0, Math.max(120, remaining * 1000));
-  }
-});
-
-transitionAudio.addEventListener('ended', () => {
-  transitionFadeOutStarted = false;
-  transitionAudio.volume = TRANSITION_VOLUME;
-});
 
 document.addEventListener('click', (event) => {
   if (!(event.target instanceof Element)) return;
@@ -183,15 +162,7 @@ document.addEventListener('click', (event) => {
     clickedButton.getAttribute('aria-disabled') === 'true'
   ) return;
 
-  try { uiButtonAudio.currentTime = 0; } catch (error) {}
-  const playback = uiButtonAudio.play();
-  if (playback) {
-    playback.catch((error) => {
-      if (error.name !== 'NotAllowedError' && error.name !== 'AbortError') {
-        console.error(`UI button sound failed: ${UI_CLICK_SRC}`, error);
-      }
-    });
-  }
+  uiButtonAudio?.play();
 }, true);
 
 function init3DTiltEffect(elementSelector, maxTiltAngle) {
@@ -200,7 +171,7 @@ function init3DTiltEffect(elementSelector, maxTiltAngle) {
     : elementSelector;
   if (!element) return null;
 
-  if (reducedMotionQuery && reducedMotionQuery.matches) return null;
+  if (reducedMotionPref()) return null;
 
   const state = { rect: null, pointer: null, frame: 0, max: maxTiltAngle };
 
@@ -290,32 +261,58 @@ function initGlassTilt() {
 
 function canSwipeAnimate() {
   return !reducedMotionPref()
-    && typeof Element.prototype.animate === 'function'
+    && (motionState.enabled || typeof Element.prototype.animate === 'function')
     && screens.home && screens.survey;
 }
 
 function runScreenSwipe(fromScreen, toScreen, onDone) {
   const distance = window.innerWidth || 1;
-  const options = { duration: SWIPE_DURATION, easing: SWIPE_EASING, fill: 'both' };
   const animations = [];
-  if (fromScreen) {
-    animations.push(fromScreen.animate(
-      [{ transform: 'translateX(0)' }, { transform: `translateX(${distance}px)` }],
-      options,
-    ));
-  }
-  if (toScreen) {
-    animations.push(toScreen.animate(
-      [{ transform: `translateX(${-distance}px)` }, { transform: 'translateX(0)' }],
-      options,
-    ));
+  let timeline = null;
+
+  if (motionState.enabled) {
+    const gsap = motionState.gsap;
+    timeline = gsap.timeline({ onComplete: finish });
+    if (fromScreen) {
+      timeline.to(fromScreen, {
+        x: distance,
+        duration: SWIPE_DURATION / 1000,
+        ease: 'power2.inOut',
+      }, 0);
+    }
+    if (toScreen) {
+      timeline.fromTo(toScreen, { x: -distance }, {
+        x: 0,
+        duration: SWIPE_DURATION / 1000,
+        ease: 'power2.inOut',
+      }, 0);
+    }
+  } else {
+    const options = { duration: SWIPE_DURATION, easing: SWIPE_EASING, fill: 'both' };
+    if (fromScreen) {
+      animations.push(fromScreen.animate(
+        [{ transform: 'translateX(0)' }, { transform: `translateX(${distance}px)` }],
+        options,
+      ));
+    }
+    if (toScreen) {
+      animations.push(toScreen.animate(
+        [{ transform: `translateX(${-distance}px)` }, { transform: 'translateX(0)' }],
+        options,
+      ));
+    }
+    animations.forEach((animation) => { animation.onfinish = finish; });
   }
 
   let settled = false;
-  const finish = () => {
+  function finish() {
     if (settled) return;
     settled = true;
     if (swipeTimer !== null) { window.clearTimeout(swipeTimer); swipeTimer = null; }
+    if (timeline) {
+      timeline.kill();
+      timeline = null;
+    }
     if (fromScreen) fromScreen.style.transform = `translateX(${distance}px)`;
     if (toScreen) toScreen.style.transform = 'translateX(0)';
     animations.forEach((animation) => { try { animation.cancel(); } catch (error) {} });
@@ -329,9 +326,8 @@ function runScreenSwipe(fromScreen, toScreen, onDone) {
       });
       swipeBusy = false;
     });
-  };
+  }
 
-  animations.forEach((animation) => { animation.onfinish = finish; });
   swipeTimer = window.setTimeout(finish, SWIPE_DURATION + 150);
 }
 
@@ -355,7 +351,103 @@ function swipeToScreen(targetName, forward) {
 // Matches the .vibe-game entrance animation delay used in style.css.
 const GAME_REVEAL_DELAY_MS = 2550;
 const GAME_REVEAL_REDUCED_MS = 640;
+const COSMOS_GAME_REVEAL_DELAY_MS = 1700;
+const COSMOS_GAME_REVEAL_REDUCED_MS = 320;
 let gameStartTimer = null;
+let vibeRevealTimeline = null;
+let shareRevealTimeline = null;
+
+function stopShareReveal() {
+  stopMotionTimeline(shareRevealTimeline);
+  shareRevealTimeline = null;
+}
+
+function prepareShareReveal() {
+  if (!motionState.enabled || !screens.share) return;
+  const gsap = motionState.gsap;
+  const targets = [
+    screens.share.querySelector('.share-kicker'),
+    shareVibeName,
+    screens.share.querySelector('.share-invitation'),
+    shareButton,
+  ].filter(Boolean);
+  gsap.killTweensOf(targets);
+  gsap.set(targets, { autoAlpha: 0, y: 14 });
+}
+
+function playShareReveal() {
+  if (!motionState.enabled || !screens.share) return;
+  stopShareReveal();
+  const gsap = motionState.gsap;
+  const kicker = screens.share.querySelector('.share-kicker');
+  const invitation = screens.share.querySelector('.share-invitation');
+  const timeline = gsap.timeline();
+  if (kicker) timeline.to(kicker, { autoAlpha: 1, y: 0, duration: 0.6 }, 0.08);
+  if (shareVibeName) timeline.to(shareVibeName, { autoAlpha: 1, y: 0, duration: 0.9 }, 0.34);
+  if (invitation) timeline.to(invitation, { autoAlpha: 1, y: 0, duration: 0.6 }, 0.62);
+  if (shareButton && !shareButton.hidden) timeline.to(shareButton, { autoAlpha: 1, y: 0, duration: 0.6 }, 0.88);
+  shareRevealTimeline = timeline;
+}
+
+function stopVibeReveal() {
+  stopMotionTimeline(vibeRevealTimeline);
+  vibeRevealTimeline = null;
+}
+
+function prepareVibeReveal() {
+  if (!motionState.enabled || !screens.vibe) return;
+  const gsap = motionState.gsap;
+  const targets = [
+    screens.vibe.querySelector('.theme-tag'),
+    themeName,
+    themeDescription ? themeDescription.closest('.vibe-description-wrap') : null,
+    screens.vibe.querySelector('.vibe-divider'),
+    vibeGame && !vibeGame.hidden ? vibeGame : null,
+    vibeDevelopment && !vibeDevelopment.hidden ? vibeDevelopment : null,
+    vibeMenuToggle,
+  ].filter(Boolean);
+  if (!targets.length) return;
+  gsap.killTweensOf(targets);
+  gsap.set(targets, { autoAlpha: 0, y: 16 });
+}
+
+function playVibeReveal(vibeKey) {
+  if (!motionState.enabled || !screens.vibe) {
+    schedulePendingVibeGame();
+    return;
+  }
+
+  stopVibeReveal();
+  const gsap = motionState.gsap;
+  const isCosmos = vibeKey === 'cosmos';
+  const gameDelay = isCosmos ? COSMOS_GAME_REVEAL_DELAY_MS / 1000 : GAME_REVEAL_DELAY_MS / 1000;
+  const menuDelay = isCosmos ? 2.65 : 3.4;
+  const tag = screens.vibe.querySelector('.theme-tag');
+  const descriptionWrap = themeDescription ? themeDescription.closest('.vibe-description-wrap') : null;
+  const divider = screens.vibe.querySelector('.vibe-divider');
+  const timeline = gsap.timeline();
+
+  if (tag) timeline.to(tag, { autoAlpha: 1, y: 0, duration: 0.85 }, 0.15);
+  if (themeName) timeline.to(themeName, { autoAlpha: 1, y: 0, duration: 1.15 }, 0.85);
+  if (descriptionWrap) timeline.to(descriptionWrap, { autoAlpha: 1, y: 0, duration: 0.85 }, 1.7);
+  if (divider) timeline.to(divider, { autoAlpha: 1, y: 0, duration: 0.85 }, 2.4);
+  if (vibeDevelopment && !vibeDevelopment.hidden) {
+    timeline.to(vibeDevelopment, { autoAlpha: 1, y: 0, duration: 1 }, 1.7);
+  }
+  if (vibeGame && !vibeGame.hidden) {
+    timeline.to(vibeGame, {
+      autoAlpha: 1,
+      y: 0,
+      duration: 0.95,
+      onStart: startPendingVibeGame,
+    }, gameDelay);
+  }
+  if (vibeMenuToggle) {
+    timeline.to(vibeMenuToggle, { autoAlpha: 1, y: 0, duration: 0.7 }, menuDelay);
+  }
+
+  vibeRevealTimeline = timeline;
+}
 
 function clearGameStartTimer() {
   if (gameStartTimer === null) return;
@@ -366,18 +458,72 @@ function clearGameStartTimer() {
 function schedulePendingVibeGame() {
   clearGameStartTimer();
   if (!game.pendingStart) return;
-  const delay = reducedMotionPref() ? GAME_REVEAL_REDUCED_MS : GAME_REVEAL_DELAY_MS;
+  const isCosmos = state.activeVibe === 'cosmos';
+  const delay = reducedMotionPref()
+    ? (isCosmos ? COSMOS_GAME_REVEAL_REDUCED_MS : GAME_REVEAL_REDUCED_MS)
+    : (isCosmos ? COSMOS_GAME_REVEAL_DELAY_MS : GAME_REVEAL_DELAY_MS);
   gameStartTimer = window.setTimeout(() => {
     gameStartTimer = null;
     startPendingVibeGame();
   }, delay);
 }
 
+function playHomeEntrance() {
+  if (!motionState.enabled || !screens.home) return null;
+  const gsap = motionState.gsap;
+  const header = screens.home.querySelector('.home-header');
+  const title = screens.home.querySelector('.hero-wrap > h1');
+  const subtitle = screens.home.querySelector('.subtitle');
+  const actions = screens.home.querySelector('.hero-actions');
+  const targets = [header, title, subtitle, actions].filter(Boolean);
+  if (!targets.length) return null;
+
+  gsap.killTweensOf(targets);
+  gsap.set(targets, { autoAlpha: 0, y: 22 });
+  gsap.set(title, { clipPath: 'inset(0 0 42% 0)' });
+
+  const mode = document.documentElement.dataset.intro;
+  const full = mode === 'full';
+  const short = mode === 'short';
+  const timeline = gsap.timeline({
+    defaults: { ease: 'power3.out' },
+    onComplete: () => {
+      if (title) gsap.set(title, { clearProps: 'clipPath' });
+    },
+  });
+
+  if (full) {
+    timeline
+      .to(header, { autoAlpha: 1, y: 0, duration: 0.9 }, 0.56)
+      .to(title, { autoAlpha: 1, y: 0, clipPath: 'inset(0 0 0% 0)', duration: 0.9 }, 0.72)
+      .to(subtitle, { autoAlpha: 1, y: 0, duration: 0.9 }, 0.88)
+      .to(actions, { autoAlpha: 1, y: 0, duration: 0.9 }, 0.98);
+  } else if (short) {
+    timeline
+      .to(header, { autoAlpha: 1, y: 0, duration: 0.3 }, 0)
+      .to(title, { autoAlpha: 1, y: 0, clipPath: 'inset(0 0 0% 0)', duration: 0.34 }, 0.06)
+      .to(subtitle, { autoAlpha: 1, y: 0, duration: 0.34 }, 0.13)
+      .to(actions, { autoAlpha: 1, y: 0, duration: 0.36 }, 0.12);
+  } else {
+    timeline
+      .to(header, { autoAlpha: 1, y: 0, duration: 0.55 }, 0)
+      .to(title, { autoAlpha: 1, y: 0, clipPath: 'inset(0 0 0% 0)', duration: 0.7 }, 0.08)
+      .to(subtitle, { autoAlpha: 1, y: 0, duration: 0.65 }, 0.18)
+      .to(actions, { autoAlpha: 1, y: 0, duration: 0.6 }, 0.26);
+  }
+
+  return timeline;
+}
+
 function showScreen(name) {
+  const wasActive = screens[name] ? screens[name].classList.contains('active') : false;
   Object.entries(screens).forEach(([key, screen]) => {
     screen.classList.toggle('active', key === name);
   });
   if (pageShell) pageShell.dataset.activeScreen = name;
+  window.dispatchEvent(new CustomEvent('vibefinder:screen', { detail: { screen: name } }));
+  if (name !== 'share') stopShareReveal();
+  if (name === 'home' && !wasActive) playHomeEntrance();
   if (name !== 'vibe') screens.vibe.classList.remove('vibe-screen-reveal');
   if (name !== 'vibe') closeVibeMenu();
   closeProfileMenu();
@@ -388,9 +534,22 @@ function showScreen(name) {
     screens.vibe.classList.remove('vibe-screen-reveal');
     void screens.vibe.offsetWidth;
     screens.vibe.classList.add('vibe-screen-reveal');
-    schedulePendingVibeGame();
+    playVibeReveal(state.activeVibe);
   }
+  if (name === 'share') playShareReveal();
   setSkyActive(name === 'home' || name === 'survey' || name === 'creation');
+}
+
+function animateMenuOpen(menu) {
+  if (!motionState.enabled || !menu) return;
+  const gsap = motionState.gsap;
+  gsap.killTweensOf(menu);
+  gsap.fromTo(menu, { autoAlpha: 0, y: -8 }, {
+    autoAlpha: 1,
+    y: 0,
+    duration: 0.24,
+    ease: 'power2.out',
+  });
 }
 
 function closeVibeMenu(returnFocus = false) {
@@ -445,6 +604,7 @@ function renderSharePage(vibeKey) {
     shareButton.hidden = true;
   }
 
+  prepareShareReveal();
   showScreen('share');
 }
 
@@ -532,6 +692,7 @@ async function shareCurrentVibe() {
 
 function cancelVibeCreation() {
   creationSequence += 1;
+  stopConstellationMotion();
   if (creationTimer !== null) {
     clearTimeout(creationTimer);
     creationTimer = null;
@@ -564,6 +725,8 @@ function buildConstellation() {
     const [nx, ny] = TRANSITION_STAR_PATTERN[index];
     const star = document.createElement('span');
     star.className = 'constellation__star';
+    star.dataset.moveX = String((nx - 0.5) * size);
+    star.dataset.moveY = String((ny - 0.5) * size);
     star.style.setProperty('--star-move-x', `${(nx - 0.5) * size}px`);
     star.style.setProperty('--star-move-y', `${(ny - 0.5) * size}px`);
     constellationStarsEl.appendChild(star);
@@ -586,6 +749,108 @@ function buildConstellation() {
   }
 }
 
+function constellationParts() {
+  return {
+    scene: constellationEl ? constellationEl.querySelector('.constellation__scene') : null,
+    caption: constellationEl ? constellationEl.querySelector('.constellation__caption') : null,
+    stars: constellationStarsEl ? Array.from(constellationStarsEl.children) : [],
+    lines: constellationLinesEl ? Array.from(constellationLinesEl.children) : [],
+  };
+}
+
+function stopConstellationMotion() {
+  if (!motionState.enabled) return;
+  const { scene, caption, stars, lines } = constellationParts();
+  motionState.gsap.killTweensOf([scene, caption, ...stars, ...lines].filter(Boolean));
+}
+
+function animateConstellationForm() {
+  if (!motionState.enabled) return;
+  const gsap = motionState.gsap;
+  const { scene, caption, stars, lines } = constellationParts();
+  stopConstellationMotion();
+  if (scene) gsap.set(scene, { opacity: 1 });
+  if (caption) {
+    gsap.fromTo(caption, { opacity: 0 }, {
+      opacity: 1,
+      duration: 1,
+      delay: 0.7,
+      ease: 'power2.out',
+    });
+  }
+  stars.forEach((star, index) => {
+    const x = Number(star.dataset.moveX) || 0;
+    const y = Number(star.dataset.moveY) || 0;
+    gsap.fromTo(star, { x: 0, y: 0, scale: 0.3, opacity: 0 }, {
+      x,
+      y,
+      scale: 1,
+      opacity: 1,
+      duration: 2,
+      delay: index * 0.04,
+      ease: 'power3.out',
+    });
+  });
+  lines.forEach((line, index) => {
+    gsap.set(line, { strokeDasharray: 1, strokeDashoffset: 1, opacity: 0 });
+    gsap.to(line, {
+      strokeDashoffset: 0,
+      opacity: 0.6,
+      duration: 0.7,
+      delay: 0.6 + index * 0.09,
+      ease: 'power2.out',
+    });
+  });
+}
+
+function animateConstellationHold() {
+  if (!motionState.enabled) return;
+  const gsap = motionState.gsap;
+  const { stars, lines } = constellationParts();
+  stars.forEach((star, index) => {
+    gsap.to(star, {
+      scale: 1.12,
+      opacity: 0.82,
+      duration: 1.35,
+      delay: index * 0.03,
+      yoyo: true,
+      repeat: -1,
+      ease: 'sine.inOut',
+    });
+  });
+  lines.forEach((line, index) => {
+    gsap.to(line, {
+      opacity: 0.35,
+      duration: 1.25,
+      delay: index * 0.03,
+      yoyo: true,
+      repeat: -1,
+      ease: 'sine.inOut',
+    });
+  });
+}
+
+function animateConstellationDissolve() {
+  if (!motionState.enabled) return;
+  const gsap = motionState.gsap;
+  const { scene, caption, stars, lines } = constellationParts();
+  stopConstellationMotion();
+  if (scene) gsap.to(scene, { opacity: 0, duration: 0.82, ease: 'power2.in' });
+  if (caption) gsap.to(caption, { opacity: 0, duration: 0.5, ease: 'power2.in' });
+  stars.forEach((star, index) => {
+    gsap.to(star, {
+      scale: 0.4,
+      opacity: 0,
+      duration: 0.75,
+      delay: index * 0.02,
+      ease: 'power2.in',
+    });
+  });
+  if (lines.length) {
+    gsap.to(lines, { opacity: 0, duration: 0.5, ease: 'power2.in' });
+  }
+}
+
 function startVibeCreation(vibeKey) {
   cancelVibeCreation();
   const sequence = creationSequence;
@@ -593,29 +858,12 @@ function startVibeCreation(vibeKey) {
   buildConstellation();
   showScreen('creation');
 
-  // Invalidate in-flight unlock playback so it cannot affect this transition.
-  transitionPlayToken += 1;
-  transitionAudio.pause();
-  transitionAudio.muted = false;
-  const transitionFade = audioVolumeFades.get(transitionAudio);
-  if (transitionFade !== undefined) {
-    window.clearInterval(transitionFade);
-    audioVolumeFades.delete(transitionAudio);
+  if (transitionAudio) {
+    transitionAudio.stop();
+    transitionAudio.volume(0);
+    transitionAudio.play();
+    transitionAudio.fade(0, TRANSITION_VOLUME, 100);
   }
-  // Seeking before metadata is available throws in some engines, so the reset
-  // is guarded exactly like the other seeks in this module.
-  try { transitionAudio.currentTime = 0; } catch (error) {}
-  transitionAudio.volume = 0;
-  transitionFadeOutStarted = false;
-  const playback = transitionAudio.play();
-  if (playback) {
-    playback.catch((error) => {
-      if (error.name !== 'AbortError') {
-        console.error(`Transition sound failed: ${TRANSITION_SRC}`, error);
-      }
-    });
-  }
-  fadeAudioVolume(transitionAudio, TRANSITION_VOLUME, 100);
 
   const revealVibe = () => {
     if (sequence !== creationSequence) return;
@@ -632,6 +880,7 @@ function startVibeCreation(vibeKey) {
       }, 620);
     }, 120);
     constellationEl.classList.remove('is-forming', 'is-holding', 'is-dissolving');
+    stopConstellationMotion();
   };
 
   if (reducedMotion) {
@@ -640,26 +889,29 @@ function startVibeCreation(vibeKey) {
       creationTimer = null;
       if (sequence !== creationSequence) return;
       constellationEl.classList.add('is-dissolving');
-      fadeAudioVolume(transitionAudio, 0, TRANSITION_REDUCED_DISSOLVE_MS);
+      transitionAudio?.fade(TRANSITION_VOLUME, 0, TRANSITION_REDUCED_DISSOLVE_MS);
       vibeRevealTimer = window.setTimeout(revealVibe, TRANSITION_REDUCED_DISSOLVE_MS);
     }, TRANSITION_REDUCED_FORM_MS);
     return;
   }
 
   constellationEl.classList.add('is-forming');
+  animateConstellationForm();
   creationTimer = window.setTimeout(() => {
     if (sequence !== creationSequence) return;
     creationTimer = null;
     void constellationEl.offsetWidth;
     constellationEl.classList.remove('is-forming');
     constellationEl.classList.add('is-holding');
+    animateConstellationHold();
   }, TRANSITION_FORM_MS);
 
   vibeRevealTimer = window.setTimeout(() => {
     if (sequence !== creationSequence) return;
     constellationEl.classList.remove('is-holding');
     constellationEl.classList.add('is-dissolving');
-    fadeAudioVolume(transitionAudio, 0, TRANSITION_DISSOLVE_MS);
+    animateConstellationDissolve();
+    transitionAudio?.fade(TRANSITION_VOLUME, 0, TRANSITION_DISSOLVE_MS);
     vibeRevealTimer = window.setTimeout(revealVibe, TRANSITION_REVEAL_MS);
   }, TRANSITION_TOTAL_MS);
 }
@@ -701,6 +953,39 @@ function transitionStage(direction, renderContent, done) {
   }
 
   const token = ++surveyToken;
+
+  if (motionState.enabled) {
+    const gsap = motionState.gsap;
+    const outgoing = [questionText, ...optionButtons].filter(Boolean);
+    gsap.killTweensOf(outgoing);
+    gsap.timeline()
+      .to(outgoing, {
+        autoAlpha: 0,
+        x: direction > 0 ? -16 : 16,
+        duration: SURVEY_LEAVE_MS / 1000,
+        stagger: 0.012,
+        ease: 'power2.in',
+      }, 0)
+      .call(() => {
+        if (token !== surveyToken) return;
+        renderContent();
+        const incoming = [questionText, ...optionButtons].filter(Boolean);
+        gsap.set(incoming, { autoAlpha: 0, x: direction > 0 ? 16 : -16 });
+        gsap.to(incoming, {
+          autoAlpha: 1,
+          x: 0,
+          duration: SURVEY_ENTER_MS / 1000,
+          stagger: SURVEY_STAGGER_MS / 1000,
+          ease: 'power2.out',
+          onComplete: () => {
+            if (token !== surveyToken) return;
+            done();
+          },
+        });
+      });
+    return;
+  }
+
   surveyStage.style.setProperty('--leave-x', direction > 0 ? '-16px' : '16px');
   surveyStage.classList.remove('is-enter');
   surveyStage.classList.add('is-leave');
@@ -794,6 +1079,20 @@ function applyAnswer(optionIndex, button) {
       determineVibe();
     };
     if (!surveyStage || !prefersMotion()) { finish(); return; }
+    if (motionState.enabled) {
+      const gsap = motionState.gsap;
+      const outgoing = [questionText, ...optionButtons].filter(Boolean);
+      gsap.killTweensOf(outgoing);
+      gsap.to(outgoing, {
+        autoAlpha: 0,
+        x: -16,
+        duration: SURVEY_LEAVE_MS / 1000,
+        stagger: 0.012,
+        ease: 'power2.in',
+        onComplete: finish,
+      });
+      return;
+    }
     const token = ++surveyToken;
     surveyStage.style.setProperty('--leave-x', '-16px');
     surveyStage.classList.remove('is-enter');
@@ -853,6 +1152,7 @@ function renderVibe(vibeKey) {
   themeDescription.textContent = config.description;
 
   initVibeGame(vibeKey);
+  prepareVibeReveal();
 }
 
 
@@ -888,6 +1188,40 @@ const game = {
   context: null,
   pendingStart: false,
 };
+
+const match3Game = createMatch3Game({
+  canvas: match3Canvas,
+  scoreEl: match3Score,
+  bestEl: match3Best,
+  comboEl: match3Combo,
+  statusEl: match3Status,
+  restartBtn: match3RestartBtn,
+  reducedMotion: reducedMotionPref,
+  onCelebrate: celebrateMatch3,
+});
+
+function celebrateMatch3({ combo }) {
+  if (!window.confetti || reducedMotionPref() || !match3Canvas) return;
+  const rect = match3Canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const compact = window.innerWidth < 600;
+  window.confetti({
+    particleCount: (compact ? 14 : 22) + combo * (compact ? 2 : 4),
+    spread: compact ? 42 : 52,
+    startVelocity: compact ? 14 : 18,
+    gravity: 0.72,
+    decay: 0.92,
+    scalar: compact ? 0.45 : 0.55,
+    ticks: 90,
+    zIndex: 40,
+    disableForReducedMotion: true,
+    colors: ['#80d8ff', '#b58cff', '#e8f4ff', '#5b8cff'],
+    origin: {
+      x: (rect.left + rect.width / 2) / window.innerWidth,
+      y: (rect.top + rect.height * 0.34) / window.innerHeight,
+    },
+  });
+}
 
 function createField() {
   return Array.from({ length: TETRIS_ROWS }, () => new Array(TETRIS_COLS).fill(null));
@@ -1101,6 +1435,8 @@ function rotateQuote() {
 
 function stopVibeGame() {
   clearGameStartTimer();
+  stopVibeReveal();
+  match3Game.stop();
   if (game.gravityTimer) {
     window.clearTimeout(game.gravityTimer);
     game.gravityTimer = 0;
@@ -1223,8 +1559,21 @@ function focusTetrisCanvas() {
   try { tetrisCanvas.focus({ preventScroll: true }); } catch (error) { tetrisCanvas.focus(); }
 }
 
+function startQuoteRotation() {
+  if (game.quoteTimer) return;
+  if (state.quoteList && state.quoteList.length > 1) {
+    game.quoteTimer = window.setInterval(rotateQuote, QUOTE_ROTATE_MS);
+  }
+}
+
 function startPendingVibeGame() {
   if (!game.pendingStart) return;
+  if (state.activeVibe === 'cosmos') {
+    game.pendingStart = false;
+    startQuoteRotation();
+    match3Game.start();
+    return;
+  }
   focusTetrisCanvas();
   startTetrisLoop();
 }
@@ -1233,9 +1582,12 @@ function initVibeGame(vibeKey) {
   stopVibeGame();
   const config = vibeThemes[vibeKey];
   const isNight = vibeKey === 'night' && vibeGame && tetrisCanvas;
+  const isCosmos = vibeKey === 'cosmos' && vibeGame && match3Canvas;
 
-  if (!isNight) {
+  if (!isNight && !isCosmos) {
     if (vibeGame) vibeGame.hidden = true;
+    if (tetrisBox) tetrisBox.hidden = true;
+    if (match3Box) match3Box.hidden = true;
     state.quoteList = null;
     return;
   }
@@ -1246,32 +1598,50 @@ function initVibeGame(vibeKey) {
   if (vibeQuoteText) vibeQuoteText.style.opacity = '1';
   showQuote(0);
 
-  game.context = tetrisCanvas.getContext('2d');
+  if (isNight) {
+    if (match3Box) match3Box.hidden = true;
+    if (tetrisBox) tetrisBox.hidden = false;
 
-  game.keyHandler = handleTetrisInput;
-  window.addEventListener('keydown', game.keyHandler);
+    game.context = tetrisCanvas.getContext('2d');
 
-  game.restartHandler = restartVibeGame;
-  if (tetrisRestartBtn) {
-    tetrisRestartBtn.addEventListener('click', game.restartHandler);
+    game.keyHandler = handleTetrisInput;
+    window.addEventListener('keydown', game.keyHandler);
+
+    game.restartHandler = restartVibeGame;
+    if (tetrisRestartBtn) {
+      tetrisRestartBtn.addEventListener('click', game.restartHandler);
+    }
+
+    bindTetrisTouch();
+
+    if (screens.vibe.classList.contains('active')) {
+      focusTetrisCanvas();
+      startTetrisLoop();
+    } else {
+      game.pendingStart = true;
+      game.field = createField();
+      game.piece = spawnPiece();
+      game.over = false;
+      hideGameOver();
+      paintGame();
+    }
+
+    if (state.quoteList && state.quoteList.length > 1) {
+      game.quoteTimer = window.setInterval(rotateQuote, QUOTE_ROTATE_MS);
+    }
+    return;
   }
 
-  bindTetrisTouch();
+  if (tetrisBox) tetrisBox.hidden = true;
+  if (match3Box) match3Box.hidden = false;
+  match3Game.init();
 
   if (screens.vibe.classList.contains('active')) {
-    focusTetrisCanvas();
-    startTetrisLoop();
+    game.pendingStart = false;
+    startQuoteRotation();
+    match3Game.start();
   } else {
     game.pendingStart = true;
-    game.field = createField();
-    game.piece = spawnPiece();
-    game.over = false;
-    hideGameOver();
-    paintGame();
-  }
-
-  if (state.quoteList && state.quoteList.length > 1) {
-    game.quoteTimer = window.setInterval(rotateQuote, QUOTE_ROTATE_MS);
   }
 }
 
@@ -1350,6 +1720,7 @@ vibeMenuToggle.addEventListener('click', () => {
   const isOpen = !vibeMenu.hidden;
   vibeMenu.hidden = isOpen;
   vibeMenuToggle.setAttribute('aria-expanded', String(!isOpen));
+  if (!isOpen) animateMenuOpen(vibeMenu);
 });
 
 vibeReturnAction.addEventListener('click', performReturn);
@@ -1377,6 +1748,21 @@ document.addEventListener('click', (event) => {
     closeVibeMenu();
   }
 });
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (vibeRevealTimeline) {
+    vibeRevealTimeline.progress(1);
+    vibeRevealTimeline = null;
+  }
+  if (shareRevealTimeline) {
+    shareRevealTimeline.progress(1);
+    shareRevealTimeline = null;
+  }
+  if (game.pendingStart && screens.vibe.classList.contains('active')) {
+    startPendingVibeGame();
+  }
+});
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !vibeMenu.hidden) {
     event.preventDefault();
@@ -1390,6 +1776,7 @@ if (profileToggle && profileMenu) {
     const open = profileMenu.hidden;
     profileMenu.hidden = !open;
     profileToggle.setAttribute('aria-expanded', String(open));
+    if (open) animateMenuOpen(profileMenu);
     if (!open) closeLanguageOptions();
   });
 
@@ -1414,91 +1801,6 @@ if (profileToggle && profileMenu) {
   });
 }
 
-const vibeList = document.getElementById('vibe-list');
-const exploreVibesBtn = document.getElementById('explore-vibes-btn');
-
-/*
- * A small deterministic hash gives every atmosphere its own breathing rhythm.
- * The offsets are derived from the key, not from Math.random(), so the layout
- * looks hand-scattered yet stays identical across reloads and locales.
- */
-function hashString(value) {
-  let hash = 2166136261;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-}
-
-function applyVeilTiming(label, vibeKey) {
-  const hash = hashString(vibeKey);
-  // 7.4s–11.2s cycles: close enough to feel like one atmosphere, far enough
-  // apart that neighbouring names never breathe in lockstep.
-  const duration = 7.4 + ((hash & 0xff) / 255) * 3.8;
-  // Spread the phases over a full cycle so the list looks already mid-motion
-  // on the very first frame instead of starting from a synchronized zero.
-  const delay = -(((hash >>> 8) & 0xff) / 255) * duration;
-  label.style.setProperty('--veil-duration', `${duration.toFixed(2)}s`);
-  label.style.setProperty('--veil-delay', `${delay.toFixed(2)}s`);
-}
-
-function setSpoilerRevealed(link, revealed) {
-  const next = Boolean(revealed);
-  if (link.classList.contains('is-revealed') === next) return;
-  link.classList.toggle('is-revealed', next);
-  link.setAttribute('aria-pressed', String(next));
-}
-
-function buildVibeLink(vibeKey) {
-  const vibe = vibeThemes[vibeKey];
-  if (!vibe) return null;
-
-  const link = document.createElement('button');
-  link.type = 'button';
-  link.className = 'vibe-link';
-  link.dataset.vibe = vibeKey;
-  link.setAttribute('aria-pressed', 'false');
-
-  const labelWrap = document.createElement('span');
-  labelWrap.className = 'vibe-link__label';
-
-  const label = document.createElement('span');
-  label.className = 'vibe-link__text';
-  label.textContent = vibe.title;
-  applyVeilTiming(label, vibeKey);
-
-  labelWrap.appendChild(label);
-  link.appendChild(labelWrap);
-  link.addEventListener('click', () => {
-    setSpoilerRevealed(link, !link.classList.contains('is-revealed'));
-  });
-  return link;
-}
-
-function renderVibeCatalog() {
-  if (!vibeList) return;
-
-  const order = Object.keys(vibeThemes).filter((key) => vibeThemes[key]);
-  if (!order.length) return;
-
-  vibeList.textContent = '';
-  order.forEach((key) => {
-    const link = buildVibeLink(key);
-    if (!link) return;
-    vibeList.appendChild(link);
-  });
-}
-
-function scrollToCatalog() {
-  const target = document.getElementById('vibe-catalog');
-  if (!target) return;
-  target.scrollIntoView({
-    behavior: reducedMotionPref() ? 'auto' : 'smooth',
-    block: 'start',
-  });
-}
-
 function reducedMotionPref() {
   const forced = document.documentElement.dataset.motion;
   if (forced === 'force') return false;
@@ -1506,55 +1808,27 @@ function reducedMotionPref() {
   return Boolean(reducedMotionQuery && reducedMotionQuery.matches);
 }
 
-if (exploreVibesBtn) {
-  exploreVibesBtn.addEventListener('click', scrollToCatalog);
-}
-
 initI18n('ru');
-renderVibeCatalog();
 initGlassTilt();
 renderQuestion();
 showScreen('home');
 handleHashRoute();
 
 initSky();
+initMoon3D();
 
-let audioUnlocked = false;
-let transitionWarmStarted = false;
-
-function warmTransitionAudio() {
-  if (transitionWarmStarted) return;
-  transitionWarmStarted = true;
-  transitionAudio.preload = 'auto';
-  transitionAudio.load();
-  if (typeof transitionAudio.decode === 'function') {
-    transitionAudio.decode().catch(() => {});
-  }
-  // `muted` is honoured everywhere; iOS Safari ignores `volume` on media.
-  const unlockToken = ++transitionPlayToken;
-  transitionAudio.muted = true;
-  const unlock = transitionAudio.play();
-  if (!unlock) {
-    transitionAudio.muted = false;
-    return;
-  }
-  unlock
-    .then(() => {
-      if (unlockToken !== transitionPlayToken) return;
-      transitionAudio.pause();
-      try { transitionAudio.currentTime = 0; } catch (error) {}
-      transitionAudio.muted = false;
-    })
-    .catch(() => {
-      if (unlockToken !== transitionPlayToken) return;
-      transitionAudio.muted = false;
-    });
-}
+let audioPrimed = false;
 
 function primeAudioUnlock() {
-  if (audioUnlocked) return;
-  audioUnlocked = true;
-  warmTransitionAudio();
+  if (audioPrimed) return;
+  audioPrimed = true;
+  if (transitionAudio && transitionAudio.state() === 'unloaded') {
+    transitionAudio.load();
+  }
+  const context = window.Howler && window.Howler.ctx;
+  if (context && context.state === 'suspended') {
+    context.resume().catch(() => {});
+  }
 }
 
 document.addEventListener('pointerdown', primeAudioUnlock, { once: true });
