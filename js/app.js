@@ -1,13 +1,22 @@
 
 import { questions } from './data/questions.js?v=43';
-import { vibeThemes, vibeShareSlugs, vibeKeysByShareSlug } from './data/themes.js?v=44';
-import { rankVibes, selectNextQuestion, questionIndexById } from './data/scoring.js?v=46';
-import { initI18n, translateText, closeLanguageOptions } from './i18n/index.js?v=51';
-import { initCinematicIntro } from './intro.js?v=45';
-import { initSky, setSkyActive } from './sky.js?v=53';
-import { initMoon3D } from './moon3d.js?v=7';
-import { createMatch3Game } from './games/match3.js?v=3';
-import { initMotion, stopMotionTimeline } from './motion.js?v=2';
+import { vibeThemes, vibeShareSlugs, vibeKeysByShareSlug } from './data/themes.js?v=47';
+import { rankVibes, selectNextQuestion, questionIndexById } from './data/scoring.js?v=48';
+import { initI18n, translateText, translateFor, closeLanguageOptions } from './i18n/index.js?v=57';
+import { initCinematicIntro } from './intro.js?v=46';
+import { initMotion, stopMotionTimeline } from './motion.js?v=3';
+import {
+  computePoint,
+  describeResult,
+  formatHistoryLabel,
+  createSkyRenderer,
+  drawShareMap,
+  skyCalibration,
+} from './sky-map.js?v=9';
+import { read as readSkyHistory, recordDaily as recordSkyDay, localDateKey } from './data/history.js?v=3';
+import { SKY_ANCHORS } from './data/skyAnchors.js?v=1';
+import { initStarfield, burstHome } from './starfield.js?v=6';
+import { initWipe, wipeIn, wipeOut, wipeCancel } from './wipe.js?v=2';
 
 const motionState = initMotion();
 initCinematicIntro();
@@ -28,6 +37,7 @@ const vibeMenu = document.getElementById('vibe-menu');
 const vibeReturnAction = document.getElementById('vibe-return-action');
 const vibeShareAction = document.getElementById('vibe-share-action');
 const shareVibeName = document.getElementById('share-vibe-name');
+const shareMap = document.getElementById('share-map');
 const shareButton = document.getElementById('share-button');
 const shareFeedback = document.getElementById('share-feedback');
 const progressFill = document.getElementById('progress-fill');
@@ -37,46 +47,35 @@ const questionText = document.getElementById('question-text');
 const answersContainer = document.getElementById('answers');
 const surveyStage = document.querySelector('.survey-stage');
 const optionButtons = [];
-const SURVEY_LEAVE_MS = 150;
-const SURVEY_ENTER_MS = 240;
-const SURVEY_STAGGER_MS = 35;
+const NARROW_LAYOUT = typeof window.matchMedia === 'function'
+  ? window.matchMedia('(max-width: 600px)').matches
+  : window.innerWidth <= 600;
+const SURVEY_LEAVE_MS = NARROW_LAYOUT ? 105 : 150;
+const SURVEY_ENTER_MS = NARROW_LAYOUT ? 170 : 240;
+const SURVEY_STAGGER_MS = NARROW_LAYOUT ? 25 : 35;
 let surveyLocked = false;
 let surveyToken = 0;
 let surveyLeaveTimer = null;
 let surveyEnterTimer = null;
 const pageShell = document.querySelector('.page-shell');
-const SWIPE_SCREENS = ['home', 'survey'];
-const SWIPE_DURATION = 400;
-const SWIPE_EASING = 'cubic-bezier(0.32, 0.72, 0, 1)';
-let swipeBusy = false;
-let swipeTimer = null;
+let wipeReady = false;
 const themeName = document.getElementById('theme-name');
 const themeDescription = document.getElementById('theme-description');
-const vibeGame = document.getElementById('vibe-game');
-const tetrisBox = document.getElementById('tetris-box');
-const tetrisCanvas = document.getElementById('tetris-canvas');
-const match3Box = document.getElementById('match3-box');
-const match3Canvas = document.getElementById('match3-canvas');
-const match3Score = document.getElementById('match3-score');
-const match3Best = document.getElementById('match3-best');
-const match3Combo = document.getElementById('match3-combo');
-const match3Status = document.getElementById('match3-status');
-const match3RestartBtn = document.getElementById('match3-restart-btn');
-const vibeQuoteText = document.getElementById('vibe-quote-text');
-const tetrisGameOver = document.getElementById('tetris-game-over');
-const tetrisRestartBtn = document.getElementById('tetris-restart-btn');
-const vibeDevelopment = document.getElementById('vibe-development');
+const vibeLead = document.getElementById('vibe-lead');
+const vibeMap = document.getElementById('vibe-map');
+const vibeMapCanvas = document.getElementById('vibe-map-canvas');
+const vibeMapLabels = document.getElementById('vibe-map-labels');
+const vibeMapSr = document.getElementById('vibe-map-sr');
+const vibeHistory = document.getElementById('sky-history');
+const vibeHistoryToggle = document.getElementById('sky-history-toggle');
+const vibeHistoryLabel = document.getElementById('sky-history-label');
+const creationMap = document.getElementById('creation-map');
+const creationMapCanvas = document.getElementById('creation-map-canvas');
+const creationCaption = document.getElementById('creation-caption');
 
-const READY_VIBES = new Set(['night', 'cosmos']);
-
-const VIBE_PALETTES = Object.values(vibeThemes).map((vibe) => vibe.palette);
 const reducedMotionQuery = typeof window.matchMedia === 'function'
   ? window.matchMedia('(prefers-reduced-motion: reduce)')
   : null;
-
-function clearPaletteClasses() {
-  if (VIBE_PALETTES.length) document.body.classList.remove(...VIBE_PALETTES);
-}
 
 const state = {
   order: [],
@@ -84,36 +83,17 @@ const state = {
   answers: {},
   history: [],
   activeVibe: null,
+  activeRanked: null,
+  activePoint: null,
+  activeTop: null,
+  skyHistory: [],
+  historyVisible: true,
   shareFeedbackTimer: null,
   shareVibeKey: null,
-  quoteList: null,
 };
 
 const UI_CLICK_VOLUME = 0.09;
 const TRANSITION_VOLUME = 0.11;
-
-const TRANSITION_FORM_MS = 2200;      
-const TRANSITION_HOLD_MS = 1400;      
-const TRANSITION_DISSOLVE_MS = 900;   
-const TRANSITION_TOTAL_MS = TRANSITION_FORM_MS + TRANSITION_HOLD_MS; 
-const TRANSITION_REVEAL_MS = TRANSITION_DISSOLVE_MS - 80; 
-const TRANSITION_REDUCED_FORM_MS = 700;
-const TRANSITION_REDUCED_DISSOLVE_MS = 450;
-const TRANSITION_LINE_BASE_DELAY_MS = 600;
-const TRANSITION_LINE_STEP_MS = 90;
-
-const TRANSITION_STAR_PATTERN = [
-  [0.50, 0.12], 
-  [0.47, 0.34], 
-  [0.42, 0.56], 
-  [0.37, 0.82], 
-  [0.68, 0.66], 
-  [0.14, 0.30], 
-  [0.78, 0.24], 
-];
-const TRANSITION_LINKS = [
-  [0, 1], [1, 2], [2, 3], [1, 5], [2, 4], [5, 6], [6, 4], [0, 5],
-];
 
 const AUDIO_VERSION = 37;
 const UI_CLICK_SRC = 'audio/ui/ui-click.mp3';
@@ -135,17 +115,17 @@ const transitionAudio = canUseHowler
     pool: 1,
   })
   : null;
-const constellationEl = document.getElementById('constellation');
-const constellationStarsEl = constellationEl
-  ? constellationEl.querySelector('.constellation__stars')
-  : null;
-const constellationLinesEl = constellationEl
-  ? constellationEl.querySelector('.constellation__lines')
-  : null;
+
+const CREATION_REDUCED_HOLD_MS = 700;
+const CREATION_FALLBACK_HOLD_MS = 900;
+
 let creationTimer = null;
-let vibeRevealTimer = null;
 let creationSequence = 0;
-let revealCleanupTimer = null;
+let creationTimeline = null;
+let resultTimeline = null;
+let sequenceSkipCleanup = null;
+let creationRenderer = null;
+let resultRenderer = null;
 
 function stopTransitionAudio() {
   if (!transitionAudio) return;
@@ -165,196 +145,74 @@ document.addEventListener('click', (event) => {
   uiButtonAudio?.play();
 }, true);
 
-function init3DTiltEffect(elementSelector, maxTiltAngle) {
-  const element = typeof elementSelector === 'string'
-    ? document.querySelector(elementSelector)
-    : elementSelector;
-  if (!element) return null;
+const FLOW_MS = 280;
+let flowTimer = null;
+let leavingScreen = null;
 
-  if (reducedMotionPref()) return null;
-
-  const state = { rect: null, pointer: null, frame: 0, max: maxTiltAngle };
-
-  const apply = () => {
-    state.frame = 0;
-    if (!state.rect || !state.pointer) return;
-    const { left, top, width, height } = state.rect;
-    if (!width || !height) return;
-    const relativeX = (state.pointer.x - left) / width;
-    const relativeY = (state.pointer.y - top) / height;
-    const tiltX = (relativeX - 0.5) * 2;
-    const tiltY = (relativeY - 0.5) * 2;
-    element.style.setProperty('--rotate-x', `${(-tiltY * state.max).toFixed(2)}deg`);
-    element.style.setProperty('--rotate-y', `${(tiltX * state.max).toFixed(2)}deg`);
-    element.style.setProperty('--scale', '1.018');
-  };
-
-  const scheduleUpdate = (clientX, clientY) => {
-    if (!state.rect) state.rect = element.getBoundingClientRect();
-    state.pointer = { x: clientX, y: clientY };
-    if (state.frame) return;
-    state.frame = window.requestAnimationFrame(apply);
-  };
-
-  const onEnter = () => {
-    state.rect = element.getBoundingClientRect();
-    element.classList.add('is-tilting');
-  };
-
-  const onMove = (event) => {
-    scheduleUpdate(event.clientX, event.clientY);
-  };
-
-  const onLeave = () => {
-    state.rect = null;
-    state.pointer = null;
-    if (state.frame) {
-      window.cancelAnimationFrame(state.frame);
-      state.frame = 0;
-    }
-    element.classList.remove('is-tilting');
-    element.style.setProperty('--rotate-x', '0deg');
-    element.style.setProperty('--rotate-y', '0deg');
-    element.style.setProperty('--scale', '1');
-  };
-
-  /*
-   * Touch only drives the tilt horizontally: vertical gestures are left to the
-   * browser so the page still scrolls when the finger starts on a button.
-   * Because of that the touchmove listener can stay passive and never has to
-   * call preventDefault().
-   */
-  const onTouchStart = (event) => {
-    const touch = event.touches[0];
-    if (!touch) return;
-    state.rect = element.getBoundingClientRect();
-    element.classList.add('is-tilting');
-    scheduleUpdate(touch.clientX, touch.clientY);
-  };
-
-  const onTouchMove = (event) => {
-    const touch = event.touches[0];
-    if (!touch) return;
-    scheduleUpdate(touch.clientX, touch.clientY);
-  };
-
-  const onTouchEnd = () => {
-    onLeave();
-  };
-
-  element.addEventListener('mouseenter', onEnter);
-  element.addEventListener('mousemove', onMove);
-  element.addEventListener('mouseleave', onLeave);
-  element.addEventListener('touchstart', onTouchStart, { passive: true });
-  element.addEventListener('touchmove', onTouchMove, { passive: true });
-  element.addEventListener('touchend', onTouchEnd, { passive: true });
-  element.addEventListener('touchcancel', onTouchEnd, { passive: true });
+function clearFlow() {
+  if (flowTimer !== null) {
+    window.clearTimeout(flowTimer);
+    flowTimer = null;
+  }
+  if (leavingScreen) {
+    leavingScreen.classList.remove('is-leaving', 'is-fading');
+    leavingScreen.style.removeProperty('z-index');
+    leavingScreen = null;
+  }
 }
 
-function initGlassTilt() {
-  init3DTiltEffect('#start-btn', 7);
-  init3DTiltEffect('#vibe-menu-toggle', 7);
-}
-
-
-
-
-function canSwipeAnimate() {
-  return !reducedMotionPref()
-    && (motionState.enabled || typeof Element.prototype.animate === 'function')
-    && screens.home && screens.survey;
-}
-
-function runScreenSwipe(fromScreen, toScreen, onDone) {
-  const distance = window.innerWidth || 1;
-  const animations = [];
-  let timeline = null;
-
-  if (motionState.enabled) {
-    const gsap = motionState.gsap;
-    timeline = gsap.timeline({ onComplete: finish });
-    if (fromScreen) {
-      timeline.to(fromScreen, {
-        x: distance,
-        duration: SWIPE_DURATION / 1000,
-        ease: 'power2.inOut',
-      }, 0);
-    }
-    if (toScreen) {
-      timeline.fromTo(toScreen, { x: -distance }, {
-        x: 0,
-        duration: SWIPE_DURATION / 1000,
-        ease: 'power2.inOut',
-      }, 0);
-    }
-  } else {
-    const options = { duration: SWIPE_DURATION, easing: SWIPE_EASING, fill: 'both' };
-    if (fromScreen) {
-      animations.push(fromScreen.animate(
-        [{ transform: 'translateX(0)' }, { transform: `translateX(${distance}px)` }],
-        options,
-      ));
-    }
-    if (toScreen) {
-      animations.push(toScreen.animate(
-        [{ transform: `translateX(${-distance}px)` }, { transform: 'translateX(0)' }],
-        options,
-      ));
-    }
-    animations.forEach((animation) => { animation.onfinish = finish; });
+/*
+ * Cross-fade the outgoing screen over the incoming one. The incoming screen is
+ * already visible underneath, so screens that share a sky (result -> home,
+ * survey -> creation) never pass through a black cover. The outgoing keeps its
+ * last painted frame while it fades.
+ */
+function flowTo(name, swap) {
+  wipeCancel();
+  const runSwap = typeof swap === 'function' ? swap : () => showScreen(name);
+  if (!wipeReady || reducedMotionPref()) {
+    runSwap();
+    return;
+  }
+  const outgoing = document.querySelector('.screen.active');
+  const incoming = screens[name];
+  if (!outgoing || !incoming || outgoing === incoming) {
+    runSwap();
+    return;
   }
 
-  let settled = false;
-  function finish() {
-    if (settled) return;
-    settled = true;
-    if (swipeTimer !== null) { window.clearTimeout(swipeTimer); swipeTimer = null; }
-    if (timeline) {
-      timeline.kill();
-      timeline = null;
-    }
-    if (fromScreen) fromScreen.style.transform = `translateX(${distance}px)`;
-    if (toScreen) toScreen.style.transform = 'translateX(0)';
-    animations.forEach((animation) => { try { animation.cancel(); } catch (error) {} });
-    onDone();
-    if (fromScreen) fromScreen.style.transform = '';
-    if (toScreen) toScreen.style.transform = '';
-    window.requestAnimationFrame(() => {
-      if (pageShell) pageShell.classList.remove('is-swiping');
-      SWIPE_SCREENS.forEach((key) => {
-        if (screens[key]) screens[key].classList.remove('is-swipe-incoming');
-      });
-      swipeBusy = false;
-    });
+  clearFlow();
+  runSwap();
+
+  if (outgoing.classList.contains('active')) return;
+  leavingScreen = outgoing;
+  outgoing.classList.add('is-leaving');
+  outgoing.style.zIndex = '5';
+  void outgoing.offsetWidth;
+  outgoing.classList.add('is-fading');
+  flowTimer = window.setTimeout(() => {
+    flowTimer = null;
+    if (leavingScreen !== outgoing) return;
+    outgoing.classList.remove('is-leaving', 'is-fading');
+    outgoing.style.removeProperty('z-index');
+    leavingScreen = null;
+  }, FLOW_MS + 80);
+}
+
+/* The one remaining wipe: home -> survey, where nothing is shared. */
+function wipeToSurvey(swap) {
+  const runSwap = typeof swap === 'function' ? swap : () => showScreen('survey');
+  wipeCancel();
+  if (!wipeReady || reducedMotionPref()) {
+    runSwap();
+    return;
   }
-
-  swipeTimer = window.setTimeout(finish, SWIPE_DURATION + 150);
+  wipeIn(() => {
+    runSwap();
+    wipeOut();
+  });
 }
 
-function swipeToScreen(targetName, forward) {
-  if (swipeBusy) return true; 
-  if (!canSwipeAnimate()) return false;
-
-  const fromScreen = forward ? screens.home : screens.survey;
-  const toScreen = forward ? screens.survey : screens.home;
-  const targetScreen = screens[targetName];
-  if (!fromScreen || !toScreen || !targetScreen) return false;
-
-  swipeBusy = true;
-  if (pageShell) pageShell.classList.add('is-swiping');
-  targetScreen.classList.add('is-swipe-incoming');
-
-  runScreenSwipe(fromScreen, toScreen, () => showScreen(targetName));
-  return true;
-}
-
-// Matches the .vibe-game entrance animation delay used in style.css.
-const GAME_REVEAL_DELAY_MS = 2550;
-const GAME_REVEAL_REDUCED_MS = 640;
-const COSMOS_GAME_REVEAL_DELAY_MS = 1700;
-const COSMOS_GAME_REVEAL_REDUCED_MS = 320;
-let gameStartTimer = null;
-let vibeRevealTimeline = null;
 let shareRevealTimeline = null;
 
 function stopShareReveal() {
@@ -372,7 +230,7 @@ function prepareShareReveal() {
     shareButton,
   ].filter(Boolean);
   gsap.killTweensOf(targets);
-  gsap.set(targets, { autoAlpha: 0, y: 14 });
+  gsap.set(targets, { autoAlpha: 0, y: 12 });
 }
 
 function playShareReveal() {
@@ -382,173 +240,114 @@ function playShareReveal() {
   const kicker = screens.share.querySelector('.share-kicker');
   const invitation = screens.share.querySelector('.share-invitation');
   const timeline = gsap.timeline();
-  if (kicker) timeline.to(kicker, { autoAlpha: 1, y: 0, duration: 0.6 }, 0.08);
-  if (shareVibeName) timeline.to(shareVibeName, { autoAlpha: 1, y: 0, duration: 0.9 }, 0.34);
-  if (invitation) timeline.to(invitation, { autoAlpha: 1, y: 0, duration: 0.6 }, 0.62);
-  if (shareButton && !shareButton.hidden) timeline.to(shareButton, { autoAlpha: 1, y: 0, duration: 0.6 }, 0.88);
+  if (kicker) timeline.to(kicker, { autoAlpha: 1, y: 0, duration: 0.44, ease: 'none' }, 0.08);
+  if (shareVibeName) timeline.to(shareVibeName, { autoAlpha: 1, y: 0, duration: 0.6, ease: 'none' }, 0.28);
+  if (invitation) timeline.to(invitation, { autoAlpha: 1, y: 0, duration: 0.44, ease: 'none' }, 0.52);
+  if (shareButton && !shareButton.hidden) {
+    timeline.to(shareButton, { autoAlpha: 1, y: 0, duration: 0.44, ease: 'none' }, 0.72);
+  }
   shareRevealTimeline = timeline;
 }
 
-function stopVibeReveal() {
-  stopMotionTimeline(vibeRevealTimeline);
-  vibeRevealTimeline = null;
+function resultRevealTargets() {
+  return {
+    tag: screens.vibe ? screens.vibe.querySelector('.theme-tag') : null,
+    headline: themeName,
+    lead: vibeLead,
+    description: themeDescription ? themeDescription.closest('.vibe-description-wrap') : null,
+    divider: screens.vibe ? screens.vibe.querySelector('.vibe-divider') : null,
+    menu: vibeMenuToggle,
+    history: vibeHistory,
+  };
 }
 
-function prepareVibeReveal() {
+function prepareResultReveal() {
   if (!motionState.enabled || !screens.vibe) return;
   const gsap = motionState.gsap;
-  const targets = [
-    screens.vibe.querySelector('.theme-tag'),
-    themeName,
-    themeDescription ? themeDescription.closest('.vibe-description-wrap') : null,
-    screens.vibe.querySelector('.vibe-divider'),
-    vibeGame && !vibeGame.hidden ? vibeGame : null,
-    vibeDevelopment && !vibeDevelopment.hidden ? vibeDevelopment : null,
-    vibeMenuToggle,
-  ].filter(Boolean);
-  if (!targets.length) return;
+  const { tag, headline, lead, description, divider, menu, history } = resultRevealTargets();
+  const targets = [tag, headline, lead, description, divider, menu, history].filter(Boolean);
   gsap.killTweensOf(targets);
-  gsap.set(targets, { autoAlpha: 0, y: 16 });
+  gsap.set(targets, { autoAlpha: 0, y: 12 });
+  if (headline) gsap.set(headline, { y: 16 });
+  if (divider) gsap.set(divider, { scaleX: 0, transformOrigin: 'left center' });
+  if (vibeMapLabels) vibeMapLabels.classList.remove('is-visible');
 }
 
-function playVibeReveal(vibeKey) {
-  if (!motionState.enabled || !screens.vibe) {
-    schedulePendingVibeGame();
-    return;
+function settleVibeResult() {
+  stopMotionTimeline(creationTimeline);
+  creationTimeline = null;
+  stopMotionTimeline(resultTimeline);
+  resultTimeline = null;
+  unbindSequenceSkip();
+  if (creationTimer !== null) {
+    window.clearTimeout(creationTimer);
+    creationTimer = null;
   }
-
-  stopVibeReveal();
-  const gsap = motionState.gsap;
-  const isCosmos = vibeKey === 'cosmos';
-  const gameDelay = isCosmos ? COSMOS_GAME_REVEAL_DELAY_MS / 1000 : GAME_REVEAL_DELAY_MS / 1000;
-  const menuDelay = isCosmos ? 2.65 : 3.4;
-  const tag = screens.vibe.querySelector('.theme-tag');
-  const descriptionWrap = themeDescription ? themeDescription.closest('.vibe-description-wrap') : null;
-  const divider = screens.vibe.querySelector('.vibe-divider');
-  const timeline = gsap.timeline();
-
-  if (tag) timeline.to(tag, { autoAlpha: 1, y: 0, duration: 0.85 }, 0.15);
-  if (themeName) timeline.to(themeName, { autoAlpha: 1, y: 0, duration: 1.15 }, 0.85);
-  if (descriptionWrap) timeline.to(descriptionWrap, { autoAlpha: 1, y: 0, duration: 0.85 }, 1.7);
-  if (divider) timeline.to(divider, { autoAlpha: 1, y: 0, duration: 0.85 }, 2.4);
-  if (vibeDevelopment && !vibeDevelopment.hidden) {
-    timeline.to(vibeDevelopment, { autoAlpha: 1, y: 0, duration: 1 }, 1.7);
+  if (screens.creation) screens.creation.classList.remove('is-handoff-out');
+  if (vibeMap) {
+    vibeMap.style.removeProperty('transform');
+    vibeMap.style.removeProperty('transform-origin');
   }
-  if (vibeGame && !vibeGame.hidden) {
-    timeline.to(vibeGame, {
-      autoAlpha: 1,
-      y: 0,
-      duration: 0.95,
-      onStart: startPendingVibeGame,
-    }, gameDelay);
-  }
-  if (vibeMenuToggle) {
-    timeline.to(vibeMenuToggle, { autoAlpha: 1, y: 0, duration: 0.7 }, menuDelay);
-  }
-
-  vibeRevealTimeline = timeline;
+  const { tag, headline, lead, description, divider, menu, history } = resultRevealTargets();
+  const targets = [tag, headline, lead, description, divider, menu, history].filter(Boolean);
+  if (motionState.gsap) motionState.gsap.set(targets, { clearProps: 'all' });
+  if (vibeMapLabels) vibeMapLabels.classList.add('is-visible');
+  if (resultRenderer) resultRenderer.settle();
+  if (creationCaption) creationCaption.style.removeProperty('opacity');
 }
 
-function clearGameStartTimer() {
-  if (gameStartTimer === null) return;
-  window.clearTimeout(gameStartTimer);
-  gameStartTimer = null;
+function finishVibeSequence() {
+  if (creationTimeline) creationTimeline.progress(1);
+  if (resultTimeline) resultTimeline.progress(1);
+  if (!creationTimeline && !resultTimeline) settleVibeResult();
 }
 
-function schedulePendingVibeGame() {
-  clearGameStartTimer();
-  if (!game.pendingStart) return;
-  const isCosmos = state.activeVibe === 'cosmos';
-  const delay = reducedMotionPref()
-    ? (isCosmos ? COSMOS_GAME_REVEAL_REDUCED_MS : GAME_REVEAL_REDUCED_MS)
-    : (isCosmos ? COSMOS_GAME_REVEAL_DELAY_MS : GAME_REVEAL_DELAY_MS);
-  gameStartTimer = window.setTimeout(() => {
-    gameStartTimer = null;
-    startPendingVibeGame();
-  }, delay);
+function unbindSequenceSkip() {
+  if (typeof sequenceSkipCleanup === 'function') sequenceSkipCleanup();
+  sequenceSkipCleanup = null;
 }
 
-function playHomeEntrance() {
-  if (!motionState.enabled || !screens.home) return null;
-  const gsap = motionState.gsap;
-  const header = screens.home.querySelector('.home-header');
-  const title = screens.home.querySelector('.hero-wrap > h1');
-  const subtitle = screens.home.querySelector('.subtitle');
-  const actions = screens.home.querySelector('.hero-actions');
-  const targets = [header, title, subtitle, actions].filter(Boolean);
-  if (!targets.length) return null;
-
-  gsap.killTweensOf(targets);
-  gsap.set(targets, { autoAlpha: 0, y: 22 });
-  gsap.set(title, { clipPath: 'inset(0 0 42% 0)' });
-
-  const mode = document.documentElement.dataset.intro;
-  const full = mode === 'full';
-  const short = mode === 'short';
-  const timeline = gsap.timeline({
-    defaults: { ease: 'power3.out' },
-    onComplete: () => {
-      if (title) gsap.set(title, { clearProps: 'clipPath' });
-    },
-  });
-
-  if (full) {
-    timeline
-      .to(header, { autoAlpha: 1, y: 0, duration: 0.9 }, 0.56)
-      .to(title, { autoAlpha: 1, y: 0, clipPath: 'inset(0 0 0% 0)', duration: 0.9 }, 0.72)
-      .to(subtitle, { autoAlpha: 1, y: 0, duration: 0.9 }, 0.88)
-      .to(actions, { autoAlpha: 1, y: 0, duration: 0.9 }, 0.98);
-  } else if (short) {
-    timeline
-      .to(header, { autoAlpha: 1, y: 0, duration: 0.3 }, 0)
-      .to(title, { autoAlpha: 1, y: 0, clipPath: 'inset(0 0 0% 0)', duration: 0.34 }, 0.06)
-      .to(subtitle, { autoAlpha: 1, y: 0, duration: 0.34 }, 0.13)
-      .to(actions, { autoAlpha: 1, y: 0, duration: 0.36 }, 0.12);
-  } else {
-    timeline
-      .to(header, { autoAlpha: 1, y: 0, duration: 0.55 }, 0)
-      .to(title, { autoAlpha: 1, y: 0, clipPath: 'inset(0 0 0% 0)', duration: 0.7 }, 0.08)
-      .to(subtitle, { autoAlpha: 1, y: 0, duration: 0.65 }, 0.18)
-      .to(actions, { autoAlpha: 1, y: 0, duration: 0.6 }, 0.26);
-  }
-
-  return timeline;
+function bindSequenceSkip() {
+  unbindSequenceSkip();
+  const skip = () => finishVibeSequence();
+  window.addEventListener('pointerdown', skip, { capture: true, passive: true });
+  window.addEventListener('keydown', skip, { capture: true });
+  sequenceSkipCleanup = () => {
+    window.removeEventListener('pointerdown', skip, { capture: true });
+    window.removeEventListener('keydown', skip, { capture: true });
+  };
 }
 
 function showScreen(name) {
-  const wasActive = screens[name] ? screens[name].classList.contains('active') : false;
   Object.entries(screens).forEach(([key, screen]) => {
     screen.classList.toggle('active', key === name);
   });
   if (pageShell) pageShell.dataset.activeScreen = name;
+  document.documentElement.classList.toggle('home-locked', name === 'home');
   window.dispatchEvent(new CustomEvent('vibefinder:screen', { detail: { screen: name } }));
   if (name !== 'share') stopShareReveal();
-  if (name === 'home' && !wasActive) playHomeEntrance();
-  if (name !== 'vibe') screens.vibe.classList.remove('vibe-screen-reveal');
   if (name !== 'vibe') closeVibeMenu();
   closeProfileMenu();
+  if (name !== 'vibe' && name !== 'creation') cancelVibeCreation();
+  if (name !== 'creation' && creationRenderer) creationRenderer.stop();
   if (name !== 'vibe') {
-    clearGameStartTimer();
-    stopVibeGame();
-  } else {
-    screens.vibe.classList.remove('vibe-screen-reveal');
-    void screens.vibe.offsetWidth;
-    screens.vibe.classList.add('vibe-screen-reveal');
-    playVibeReveal(state.activeVibe);
+    stopVibeInteraction();
+    if (resultRenderer) resultRenderer.stop();
   }
   if (name === 'share') playShareReveal();
-  setSkyActive(name === 'home' || name === 'survey' || name === 'creation');
+  if (name === 'creation' && creationRenderer) creationRenderer.resize();
+  if (name === 'vibe' && resultRenderer) resultRenderer.resize();
 }
 
 function animateMenuOpen(menu) {
   if (!motionState.enabled || !menu) return;
   const gsap = motionState.gsap;
   gsap.killTweensOf(menu);
-  gsap.fromTo(menu, { autoAlpha: 0, y: -8 }, {
-    autoAlpha: 1,
+  gsap.fromTo(menu, { opacity: 0, y: -8 }, {
+    opacity: 1,
     y: 0,
-    duration: 0.24,
-    ease: 'power2.out',
+    duration: 0.2,
+    ease: 'none',
   });
 }
 
@@ -583,10 +382,9 @@ function setShareFeedback(message) {
   }, 2400);
 }
 
-function renderSharePage(vibeKey) {
+function renderSharePage(vibeKey, animate = false) {
   const config = vibeThemes[vibeKey];
   state.shareVibeKey = config ? vibeKey : null;
-  clearPaletteClasses();
   delete screens.share.dataset.vibe;
   shareFeedback.textContent = '';
   if (state.shareFeedbackTimer !== null) {
@@ -595,7 +393,6 @@ function renderSharePage(vibeKey) {
   }
 
   if (config) {
-    document.body.classList.add(config.palette);
     screens.share.dataset.vibe = vibeKey;
     shareVibeName.textContent = config.title;
     shareButton.hidden = false;
@@ -604,28 +401,34 @@ function renderSharePage(vibeKey) {
     shareButton.hidden = true;
   }
 
+  drawShareMap(shareMap, config ? vibeKey : null);
   prepareShareReveal();
-  showScreen('share');
+  if (animate) flowTo('share', () => showScreen('share'));
+  else showScreen('share');
 }
 
-function handleHashRoute() {
+function handleHashRoute(animate = false) {
   const match = window.location.hash.match(/^#\/share\/([a-z0-9-]+)\/?$/i);
   if (match) {
-    renderSharePage(vibeKeysByShareSlug[match[1].toLowerCase()]);
+    renderSharePage(vibeKeysByShareSlug[match[1].toLowerCase()], animate);
     return;
   }
 
   if (window.location.hash === '#home') {
-    showScreen('home');
+    if (animate) flowTo('home', () => showScreen('home'));
+    else showScreen('home');
     return;
   }
 
   if (!window.location.hash || window.location.hash === '#') {
-    showScreen(state.activeVibe ? 'vibe' : 'home');
+    const target = state.activeVibe ? 'vibe' : 'home';
+    if (animate) flowTo(target, () => showScreen(target));
+    else showScreen(target);
     return;
   }
 
-  showScreen('home');
+  if (animate) flowTo('home', () => showScreen('home'));
+  else showScreen('home');
 }
 
 function sharePageUrl(vibeKey) {
@@ -692,228 +495,449 @@ async function shareCurrentVibe() {
 
 function cancelVibeCreation() {
   creationSequence += 1;
-  stopConstellationMotion();
+  stopMotionTimeline(creationTimeline);
+  creationTimeline = null;
+  stopMotionTimeline(resultTimeline);
+  resultTimeline = null;
+  unbindSequenceSkip();
   if (creationTimer !== null) {
-    clearTimeout(creationTimer);
+    window.clearTimeout(creationTimer);
     creationTimer = null;
   }
-  if (vibeRevealTimer !== null) {
-    clearTimeout(vibeRevealTimer);
-    vibeRevealTimer = null;
+  if (screens.creation) screens.creation.classList.remove('is-handoff-out');
+  if (vibeMap) {
+    vibeMap.style.removeProperty('transform');
+    vibeMap.style.removeProperty('transform-origin');
   }
-  if (revealCleanupTimer !== null) {
-    clearTimeout(revealCleanupTimer);
-    revealCleanupTimer = null;
-  }
-  if (pageShell) pageShell.classList.remove('is-revealing', 'is-reveal-end');
-  if (constellationEl) {
-    constellationEl.classList.remove('is-forming', 'is-holding', 'is-dissolving');
-  }
+  const { tag, headline, lead, description, divider, menu, history } = resultRevealTargets();
+  const targets = [tag, headline, lead, description, divider, menu, history].filter(Boolean);
+  if (motionState.gsap) motionState.gsap.set(targets, { clearProps: 'all' });
+  if (vibeMapLabels) vibeMapLabels.classList.add('is-visible');
+  if (creationCaption) creationCaption.style.removeProperty('opacity');
+  if (creationRenderer) creationRenderer.stop();
+  if (resultRenderer) resultRenderer.stop();
   stopTransitionAudio();
 }
 
-function buildConstellation() {
-  if (!constellationEl || !constellationStarsEl || !constellationLinesEl) return;
-  const svgNs = 'http://www.w3.org/2000/svg';
-  const scene = constellationEl.querySelector('.constellation__scene');
-  const size = scene && scene.clientWidth ? scene.clientWidth : 320;
+function initSkyMaps() {
+  creationRenderer = createSkyRenderer();
+  resultRenderer = createSkyRenderer();
 
-  constellationStarsEl.textContent = '';
-  constellationLinesEl.textContent = '';
-
-  for (let index = 0; index < TRANSITION_STAR_PATTERN.length; index += 1) {
-    const [nx, ny] = TRANSITION_STAR_PATTERN[index];
-    const star = document.createElement('span');
-    star.className = 'constellation__star';
-    star.dataset.moveX = String((nx - 0.5) * size);
-    star.dataset.moveY = String((ny - 0.5) * size);
-    star.style.setProperty('--star-move-x', `${(nx - 0.5) * size}px`);
-    star.style.setProperty('--star-move-y', `${(ny - 0.5) * size}px`);
-    constellationStarsEl.appendChild(star);
+  if (creationMapCanvas) {
+    creationRenderer.mount(creationMapCanvas, { mode: 'creation' });
   }
 
-  for (let index = 0; index < TRANSITION_LINKS.length; index += 1) {
-    const [from, to] = TRANSITION_LINKS[index];
-    const line = document.createElementNS(svgNs, 'line');
-    line.setAttribute('x1', String(TRANSITION_STAR_PATTERN[from][0] * 100));
-    line.setAttribute('y1', String(TRANSITION_STAR_PATTERN[from][1] * 100));
-    line.setAttribute('x2', String(TRANSITION_STAR_PATTERN[to][0] * 100));
-    line.setAttribute('y2', String(TRANSITION_STAR_PATTERN[to][1] * 100));
-    line.setAttribute('pathLength', '1');
-    line.setAttribute('class', 'constellation__line');
-    line.style.setProperty(
-      '--line-delay',
-      `${TRANSITION_LINE_BASE_DELAY_MS + index * TRANSITION_LINE_STEP_MS}ms`,
-    );
-    constellationLinesEl.appendChild(line);
+  if (vibeMapCanvas) {
+    resultRenderer.mount(vibeMapCanvas, { mode: 'result' });
+  }
+
+  window.addEventListener('pointermove', onResultPointerMove, { passive: true });
+  document.documentElement.addEventListener('pointerleave', resetParallax);
+  window.addEventListener('blur', resetParallax);
+
+  if (vibeMap) {
+    vibeMap.addEventListener('pointerdown', onMapPointerDown);
+    vibeMap.addEventListener('pointermove', onMapPointerMove);
+    vibeMap.addEventListener('pointerup', onMapPointerUp);
+    vibeMap.addEventListener('pointercancel', onMapPointerUp);
   }
 }
 
-function constellationParts() {
-  return {
-    scene: constellationEl ? constellationEl.querySelector('.constellation__scene') : null,
-    caption: constellationEl ? constellationEl.querySelector('.constellation__caption') : null,
-    stars: constellationStarsEl ? Array.from(constellationStarsEl.children) : [],
-    lines: constellationLinesEl ? Array.from(constellationLinesEl.children) : [],
-  };
-}
-
-function stopConstellationMotion() {
-  if (!motionState.enabled) return;
-  const { scene, caption, stars, lines } = constellationParts();
-  motionState.gsap.killTweensOf([scene, caption, ...stars, ...lines].filter(Boolean));
-}
-
-function animateConstellationForm() {
-  if (!motionState.enabled) return;
-  const gsap = motionState.gsap;
-  const { scene, caption, stars, lines } = constellationParts();
-  stopConstellationMotion();
-  if (scene) gsap.set(scene, { opacity: 1 });
-  if (caption) {
-    gsap.fromTo(caption, { opacity: 0 }, {
-      opacity: 1,
-      duration: 1,
-      delay: 0.7,
-      ease: 'power2.out',
-    });
-  }
-  stars.forEach((star, index) => {
-    const x = Number(star.dataset.moveX) || 0;
-    const y = Number(star.dataset.moveY) || 0;
-    gsap.fromTo(star, { x: 0, y: 0, scale: 0.3, opacity: 0 }, {
-      x,
-      y,
-      scale: 1,
-      opacity: 1,
-      duration: 2,
-      delay: index * 0.04,
-      ease: 'power3.out',
-    });
+function setCreationData() {
+  if (!creationRenderer) return;
+  creationRenderer.setData({
+    ranked: state.activeRanked,
+    top: state.activeTop,
+    point: state.activePoint,
+    history: [],
   });
-  lines.forEach((line, index) => {
-    gsap.set(line, { strokeDasharray: 1, strokeDashoffset: 1, opacity: 0 });
-    gsap.to(line, {
-      strokeDashoffset: 0,
-      opacity: 0.6,
-      duration: 0.7,
-      delay: 0.6 + index * 0.09,
-      ease: 'power2.out',
-    });
+  creationRenderer.setVisual({
+    mode: 'creation',
+    appear: 0,
+    travel: 0,
+    pulse: 0,
+    markerBorn: 0,
+    markerTx: 0,
+    markerTy: 0,
+    lineProgress: [0, 0, 0],
+    cameraScale: 1,
+    cameraY: 0,
+    parallaxX: 0,
+    parallaxY: 0,
+    dragX: 0,
+    dragY: 0,
+    dragHeld: false,
   });
-}
-
-function animateConstellationHold() {
-  if (!motionState.enabled) return;
-  const gsap = motionState.gsap;
-  const { stars, lines } = constellationParts();
-  stars.forEach((star, index) => {
-    gsap.to(star, {
-      scale: 1.12,
-      opacity: 0.82,
-      duration: 1.35,
-      delay: index * 0.03,
-      yoyo: true,
-      repeat: -1,
-      ease: 'sine.inOut',
-    });
-  });
-  lines.forEach((line, index) => {
-    gsap.to(line, {
-      opacity: 0.35,
-      duration: 1.25,
-      delay: index * 0.03,
-      yoyo: true,
-      repeat: -1,
-      ease: 'sine.inOut',
-    });
-  });
-}
-
-function animateConstellationDissolve() {
-  if (!motionState.enabled) return;
-  const gsap = motionState.gsap;
-  const { scene, caption, stars, lines } = constellationParts();
-  stopConstellationMotion();
-  if (scene) gsap.to(scene, { opacity: 0, duration: 0.82, ease: 'power2.in' });
-  if (caption) gsap.to(caption, { opacity: 0, duration: 0.5, ease: 'power2.in' });
-  stars.forEach((star, index) => {
-    gsap.to(star, {
-      scale: 0.4,
-      opacity: 0,
-      duration: 0.75,
-      delay: index * 0.02,
-      ease: 'power2.in',
-    });
-  });
-  if (lines.length) {
-    gsap.to(lines, { opacity: 0, duration: 0.5, ease: 'power2.in' });
-  }
 }
 
 function startVibeCreation(vibeKey) {
   cancelVibeCreation();
   const sequence = creationSequence;
-  const reducedMotion = reducedMotionPref();
-  buildConstellation();
-  showScreen('creation');
+  setCreationData();
 
-  if (transitionAudio) {
-    transitionAudio.stop();
-    transitionAudio.volume(0);
-    transitionAudio.play();
-    transitionAudio.fade(0, TRANSITION_VOLUME, 100);
-  }
-
-  const revealVibe = () => {
+  const begin = () => {
     if (sequence !== creationSequence) return;
-    vibeRevealTimer = null;
-    renderVibe(vibeKey);
-    showScreen('vibe');
-    stopTransitionAudio();
-    if (pageShell) pageShell.classList.add('is-revealing');
-    revealCleanupTimer = window.setTimeout(() => {
-      if (pageShell) pageShell.classList.add('is-reveal-end');
-      revealCleanupTimer = window.setTimeout(() => {
-        revealCleanupTimer = null;
-        if (pageShell) pageShell.classList.remove('is-revealing', 'is-reveal-end');
-      }, 620);
-    }, 120);
-    constellationEl.classList.remove('is-forming', 'is-holding', 'is-dissolving');
-    stopConstellationMotion();
-  };
+    showScreen('creation');
+    if (creationCaption) creationCaption.style.opacity = motionState.enabled ? '0' : '1';
 
-  if (reducedMotion) {
-    constellationEl.classList.add('is-forming');
+    if (transitionAudio) {
+      transitionAudio.stop();
+      transitionAudio.volume(0);
+      transitionAudio.play();
+      transitionAudio.fade(0, TRANSITION_VOLUME, 100);
+    }
+
+    if (motionState.enabled) {
+      playCreationTimeline(sequence, vibeKey);
+      return;
+    }
+
+    if (creationRenderer) creationRenderer.settle();
     creationTimer = window.setTimeout(() => {
       creationTimer = null;
       if (sequence !== creationSequence) return;
-      constellationEl.classList.add('is-dissolving');
-      transitionAudio?.fade(TRANSITION_VOLUME, 0, TRANSITION_REDUCED_DISSOLVE_MS);
-      vibeRevealTimer = window.setTimeout(revealVibe, TRANSITION_REDUCED_DISSOLVE_MS);
-    }, TRANSITION_REDUCED_FORM_MS);
+      handoffToResult(sequence, vibeKey, true);
+    }, reducedMotionPref() ? CREATION_REDUCED_HOLD_MS : CREATION_FALLBACK_HOLD_MS);
+  };
+
+  if (!wipeReady || reducedMotionPref()) {
+    begin();
     return;
   }
 
-  constellationEl.classList.add('is-forming');
-  animateConstellationForm();
-  creationTimer = window.setTimeout(() => {
-    if (sequence !== creationSequence) return;
-    creationTimer = null;
-    void constellationEl.offsetWidth;
-    constellationEl.classList.remove('is-forming');
-    constellationEl.classList.add('is-holding');
-    animateConstellationHold();
-  }, TRANSITION_FORM_MS);
+  /* The survey card steps out over the sky that is already forming. */
+  flowTo('creation', begin);
+}
 
-  vibeRevealTimer = window.setTimeout(() => {
+function playCreationTimeline(sequence, vibeKey) {
+  const gsap = motionState.gsap;
+  const proxy = { appear: 0, travel: 0, pulse: 0, born: 0, mx: 0, my: 0 };
+  const apply = () => {
+    if (!creationRenderer) return;
+    creationRenderer.setVisual({
+      mode: 'creation',
+      appear: proxy.appear,
+      travel: proxy.travel,
+      pulse: proxy.pulse,
+      markerBorn: proxy.born,
+      markerTx: proxy.mx,
+      markerTy: proxy.my,
+    });
+  };
+
+  const timeline = gsap.timeline({
+    onComplete: () => {
+      creationTimeline = null;
+      handoffToResult(sequence, vibeKey, false);
+    },
+  });
+
+  timeline
+    .to(proxy, { appear: 1, duration: 0.45, ease: 'none', onUpdate: apply }, 0)
+    .to(proxy, { travel: 1, duration: 1.2, ease: 'none', onUpdate: apply }, 0.90)
+    .to(proxy, { pulse: 1, duration: 0.84, ease: 'none', onUpdate: apply }, 2.10)
+    .to(proxy, { born: 1, duration: 0.35, ease: 'none', onUpdate: apply }, 2.60)
+    .to(proxy, { mx: 1, duration: 0.9, ease: 'none', onUpdate: apply }, 3.00)
+    .to(proxy, { my: 1, duration: 0.9, ease: 'none', onUpdate: apply }, 3.00);
+
+  if (creationCaption) {
+    timeline
+      .to(creationCaption, { opacity: 1, duration: 0.8, ease: 'none' }, 0.70)
+      .to(creationCaption, { opacity: 0, duration: 0.3, ease: 'none' }, 3.55);
+  }
+
+  timeline.call(() => {
+    if (transitionAudio) transitionAudio.fade(TRANSITION_VOLUME, 0, 350);
+  }, null, 3.55);
+
+  creationTimeline = timeline;
+  bindSequenceSkip();
+}
+
+function handoffToResult(sequence, vibeKey, instant) {
+  if (sequence !== creationSequence) return;
+  unbindSequenceSkip();
+
+  const fromElement = creationMapCanvas || creationMap;
+  const fromRect = fromElement ? fromElement.getBoundingClientRect() : null;
+
+  const swap = () => {
     if (sequence !== creationSequence) return;
-    constellationEl.classList.remove('is-holding');
-    constellationEl.classList.add('is-dissolving');
-    animateConstellationDissolve();
-    transitionAudio?.fade(TRANSITION_VOLUME, 0, TRANSITION_DISSOLVE_MS);
-    vibeRevealTimer = window.setTimeout(revealVibe, TRANSITION_REVEAL_MS);
-  }, TRANSITION_TOTAL_MS);
+    renderVibe(vibeKey);
+    if (screens.vibe) screens.vibe.style.transition = 'none';
+    showScreen('vibe');
+    if (screens.vibe) {
+      void screens.vibe.offsetWidth;
+      screens.vibe.style.removeProperty('transition');
+    }
+    if (screens.creation) screens.creation.classList.add('is-handoff-out');
+    stopTransitionAudio();
+    if (resultRenderer) resultRenderer.resize();
+  };
+
+  if (instant || !motionState.enabled || reducedMotionPref()) {
+    swap();
+    settleVibeResult();
+    return;
+  }
+
+  /* One continuous sky: the result map is inverted over the creation canvas,
+     the creation screen is hidden in the same frame, then the camera settles. */
+  swap();
+  playResultReveal(fromRect);
+}
+
+function playResultReveal(fromRect) {
+  const gsap = motionState.gsap;
+  const { tag, headline, lead, description, divider, menu, history } = resultRevealTargets();
+
+  if (resultRenderer) {
+    resultRenderer.setVisual({
+      mode: 'result',
+      appear: 1,
+      travel: 1,
+      pulse: 0,
+      markerBorn: 1,
+      markerTx: 1,
+      markerTy: 1,
+      lineProgress: [0, 0, 0],
+      cameraScale: 1,
+      cameraY: 0,
+      parallaxX: 0,
+      parallaxY: 0,
+      dragX: 0,
+      dragY: 0,
+      dragHeld: false,
+    });
+  }
+
+  let flipped = false;
+  if (fromRect && vibeMap) {
+    const toRect = vibeMap.getBoundingClientRect();
+    if (toRect.width > 0 && fromRect.width > 0) {
+      const scale = fromRect.width / toRect.width;
+      const dx = fromRect.left - toRect.left;
+      const dy = fromRect.top - toRect.top;
+      gsap.set(vibeMap, { x: dx, y: dy, scale, transformOrigin: '0 0' });
+      flipped = true;
+    }
+  }
+
+  const lineProxies = [0, 1, 2].map(() => ({ value: 0 }));
+  const applyLines = () => {
+    if (!resultRenderer) return;
+    resultRenderer.setVisual({ lineProgress: lineProxies.map((entry) => entry.value) });
+  };
+
+  const timeline = gsap.timeline({
+    onComplete: () => {
+      resultTimeline = null;
+      unbindSequenceSkip();
+      if (vibeMap) {
+        vibeMap.style.removeProperty('transform');
+        vibeMap.style.removeProperty('transform-origin');
+      }
+      if (screens.creation) screens.creation.classList.remove('is-handoff-out');
+      if (creationCaption) creationCaption.style.removeProperty('opacity');
+      if (resultRenderer) resultRenderer.settle();
+    },
+  });
+
+  if (flipped) {
+    timeline.to(vibeMap, { x: 0, y: 0, scale: 1, duration: 0.7, ease: 'steps(24)' }, 0);
+  }
+
+  lineProxies.forEach((proxy, index) => {
+    if (index >= state.activeTop.length) return;
+    timeline.to(proxy, {
+      value: 1,
+      duration: 0.5,
+      ease: 'none',
+      onUpdate: applyLines,
+    }, index * 0.08);
+  });
+
+  timeline.call(() => {
+    if (vibeMapLabels) vibeMapLabels.classList.add('is-visible');
+  }, null, 0.20);
+
+  if (tag) timeline.to(tag, { autoAlpha: 1, y: 0, duration: 0.4, ease: 'none' }, 0);
+  if (headline) timeline.to(headline, { autoAlpha: 1, y: 0, duration: 0.6, ease: 'none' }, 0.35);
+  if (lead && !lead.hidden) timeline.to(lead, { autoAlpha: 1, y: 0, duration: 0.44, ease: 'none' }, 0.60);
+  if (description) timeline.to(description, { autoAlpha: 1, y: 0, duration: 0.44, ease: 'none' }, 0.80);
+  if (divider) timeline.to(divider, { autoAlpha: 1, y: 0, scaleX: 1, duration: 0.32, ease: 'none' }, 1.00);
+  if (history) timeline.to(history, { autoAlpha: 1, y: 0, duration: 0.4, ease: 'none' }, 1.05);
+  if (menu) timeline.to(menu, { autoAlpha: 1, y: 0, duration: 0.32, ease: 'none' }, 1.10);
+
+  resultTimeline = timeline;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Result map interaction: pointer parallax and decorative drag              */
+/* ------------------------------------------------------------------------- */
+
+const finePointerQuery = typeof window.matchMedia === 'function'
+  ? window.matchMedia('(hover: hover) and (pointer: fine)')
+  : null;
+
+const pointerState = {
+  targetX: 0,
+  targetY: 0,
+  x: 0,
+  y: 0,
+  raf: 0,
+  last: 0,
+  dragActive: false,
+  dragId: null,
+  dragStartX: 0,
+  dragStartY: 0,
+  dragX: 0,
+  dragY: 0,
+};
+
+function clampUnit(value) {
+  return Math.max(-1, Math.min(1, value));
+}
+
+function updateLabelOffset() {
+  if (!vibeMap) return;
+  const x = pointerState.x * 5 - pointerState.dragX * 9.6;
+  const y = pointerState.y * 5 - pointerState.dragY * 9.6;
+  vibeMap.style.setProperty('--label-parallax-x', `${x.toFixed(2)}px`);
+  vibeMap.style.setProperty('--label-parallax-y', `${y.toFixed(2)}px`);
+}
+
+function applyResultParallax() {
+  if (resultRenderer) {
+    resultRenderer.setVisual({ parallaxX: pointerState.x, parallaxY: pointerState.y });
+  }
+  updateLabelOffset();
+}
+
+function parallaxFrame(now) {
+  pointerState.raf = 0;
+  if (!screens.vibe.classList.contains('active')) return;
+  if (!pointerState.last) pointerState.last = now;
+  const delta = Math.min((now - pointerState.last) / 1000, 0.05);
+  pointerState.last = now;
+  const factor = Math.min(1, delta * 6 + 0.05);
+  pointerState.x += (pointerState.targetX - pointerState.x) * factor;
+  pointerState.y += (pointerState.targetY - pointerState.y) * factor;
+  applyResultParallax();
+
+  const restX = Math.abs(pointerState.targetX - pointerState.x) * 12;
+  const restY = Math.abs(pointerState.targetY - pointerState.y) * 12;
+  if (restX > 0.05 || restY > 0.05) {
+    pointerState.raf = window.requestAnimationFrame(parallaxFrame);
+  } else {
+    pointerState.last = 0;
+    pointerState.x = pointerState.targetX;
+    pointerState.y = pointerState.targetY;
+    applyResultParallax();
+  }
+}
+
+function requestParallax() {
+  if (pointerState.raf) return;
+  pointerState.last = 0;
+  pointerState.raf = window.requestAnimationFrame(parallaxFrame);
+}
+
+function resetParallax() {
+  if (!screens.vibe.classList.contains('active')) return;
+  pointerState.targetX = 0;
+  pointerState.targetY = 0;
+  requestParallax();
+}
+
+function onResultPointerMove(event) {
+  if (!screens.vibe.classList.contains('active')) return;
+  if (reducedMotionPref() || pointerState.dragActive) return;
+  if (finePointerQuery && !finePointerQuery.matches) return;
+  pointerState.targetX = clampUnit((event.clientX / Math.max(window.innerWidth, 1) - 0.5) * 2);
+  pointerState.targetY = clampUnit((event.clientY / Math.max(window.innerHeight, 1) - 0.5) * 2);
+  requestParallax();
+}
+
+function onMapPointerDown(event) {
+  if (reducedMotionPref()) return;
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  pointerState.dragActive = true;
+  pointerState.dragId = event.pointerId;
+  pointerState.dragStartX = event.clientX;
+  pointerState.dragStartY = event.clientY;
+  pointerState.dragX = 0;
+  pointerState.dragY = 0;
+  if (resultRenderer) resultRenderer.setVisual({ dragX: 0, dragY: 0, dragHeld: true });
+  updateLabelOffset();
+  if (vibeMap && typeof vibeMap.setPointerCapture === 'function') {
+    try { vibeMap.setPointerCapture(event.pointerId); } catch (error) { }
+  }
+}
+
+function onMapPointerMove(event) {
+  if (!pointerState.dragActive || event.pointerId !== pointerState.dragId) return;
+  const x = clampUnit((event.clientX - pointerState.dragStartX) / 90);
+  const y = clampUnit((event.clientY - pointerState.dragStartY) / 90);
+  pointerState.dragX = x;
+  pointerState.dragY = y;
+  if (resultRenderer) resultRenderer.setVisual({ dragX: x, dragY: y, dragHeld: true });
+  updateLabelOffset();
+  if (event.cancelable) event.preventDefault();
+}
+
+function onMapPointerUp(event) {
+  if (!pointerState.dragActive) return;
+  if (event.pointerId !== undefined && event.pointerId !== pointerState.dragId) return;
+  pointerState.dragActive = false;
+  pointerState.dragId = null;
+
+  const release = () => {
+    pointerState.dragX = 0;
+    pointerState.dragY = 0;
+    if (resultRenderer) resultRenderer.setVisual({ dragX: 0, dragY: 0, dragHeld: false });
+    updateLabelOffset();
+  };
+
+  if (motionState.enabled && (pointerState.dragX || pointerState.dragY)) {
+    const proxy = { x: pointerState.dragX, y: pointerState.dragY };
+    motionState.gsap.to(proxy, {
+      x: 0,
+      y: 0,
+      duration: 0.9,
+      ease: 'none',
+      onUpdate: () => {
+        pointerState.dragX = proxy.x;
+        pointerState.dragY = proxy.y;
+        if (resultRenderer) resultRenderer.setVisual({ dragX: proxy.x, dragY: proxy.y, dragHeld: true });
+        updateLabelOffset();
+      },
+      onComplete: release,
+    });
+    return;
+  }
+
+  release();
+}
+
+function stopVibeInteraction() {
+  if (pointerState.raf) {
+    window.cancelAnimationFrame(pointerState.raf);
+    pointerState.raf = 0;
+  }
+  pointerState.last = 0;
+  pointerState.targetX = 0;
+  pointerState.targetY = 0;
+  pointerState.x = 0;
+  pointerState.y = 0;
+  pointerState.dragActive = false;
+  pointerState.dragId = null;
+  pointerState.dragX = 0;
+  pointerState.dragY = 0;
+  if (resultRenderer) {
+    resultRenderer.setVisual({ parallaxX: 0, parallaxY: 0, dragX: 0, dragY: 0, dragHeld: false });
+  }
+  updateLabelOffset();
 }
 
 function prefersMotion() {
@@ -923,8 +947,20 @@ function prefersMotion() {
 function updateProgress() {
   const step = state.stepIndex + 1;
   const total = questions.length;
-  const ratio = total > 0 ? step / total : 0;
-  progressFill.style.transform = `scaleX(${ratio})`;
+  if (progressFill) {
+    if (progressFill.childElementCount !== total) {
+      progressFill.textContent = '';
+      const fragment = document.createDocumentFragment();
+      for (let index = 0; index < total; index += 1) {
+        fragment.appendChild(document.createElement('span'));
+      }
+      progressFill.appendChild(fragment);
+    }
+    const squares = progressFill.children;
+    for (let index = 0; index < squares.length; index += 1) {
+      squares[index].classList.toggle('is-filled', index < step);
+    }
+  }
   progressBar.setAttribute('aria-valuemax', String(total));
   progressBar.setAttribute('aria-valuenow', String(step));
   updateBackButton();
@@ -941,6 +977,21 @@ function currentQuestion() {
   return questions[questionIndexById.get(state.order[state.stepIndex])];
 }
 
+function focusQuestion(attempt = 0) {
+  if (!questionText || !screens.survey.classList.contains('active')) return;
+  void questionText.offsetWidth;
+  questionText.focus({ preventScroll: true });
+  /*
+   * With reduced motion the screen becomes visible through the blanket
+   * 0.01 ms visibility transition, which can still be pending in the same
+   * task. Retry for a couple of frames until the heading actually takes
+   * focus instead of leaving it on BODY.
+   */
+  if (document.activeElement !== questionText && attempt < 3) {
+    window.requestAnimationFrame(() => focusQuestion(attempt + 1));
+  }
+}
+
 function transitionStage(direction, renderContent, done) {
   if (surveyLeaveTimer !== null) { window.clearTimeout(surveyLeaveTimer); surveyLeaveTimer = null; }
   if (surveyEnterTimer !== null) { window.clearTimeout(surveyEnterTimer); surveyEnterTimer = null; }
@@ -949,6 +1000,7 @@ function transitionStage(direction, renderContent, done) {
     if (surveyStage) surveyStage.classList.remove('is-leave', 'is-enter');
     renderContent();
     done();
+    focusQuestion();
     return;
   }
 
@@ -964,7 +1016,7 @@ function transitionStage(direction, renderContent, done) {
         x: direction > 0 ? -16 : 16,
         duration: SURVEY_LEAVE_MS / 1000,
         stagger: 0.012,
-        ease: 'power2.in',
+        ease: 'steps(6)',
       }, 0)
       .call(() => {
         if (token !== surveyToken) return;
@@ -976,10 +1028,11 @@ function transitionStage(direction, renderContent, done) {
           x: 0,
           duration: SURVEY_ENTER_MS / 1000,
           stagger: SURVEY_STAGGER_MS / 1000,
-          ease: 'power2.out',
+          ease: 'steps(8)',
           onComplete: () => {
             if (token !== surveyToken) return;
             done();
+            focusQuestion();
           },
         });
       });
@@ -1003,12 +1056,20 @@ function transitionStage(direction, renderContent, done) {
       if (token !== surveyToken) return;
       surveyStage.classList.remove('is-enter');
       done();
+      focusQuestion();
     }, SURVEY_ENTER_MS + SURVEY_STAGGER_MS * 4 + 30);
   }, SURVEY_LEAVE_MS);
 }
 
 function renderQuestionContent() {
   const current = currentQuestion();
+  if (questionText) {
+    questionText.style.removeProperty('transform');
+    questionText.style.removeProperty('opacity');
+    questionText.style.removeProperty('visibility');
+  }
+  answersContainer.classList.remove('is-locked');
+  surveyLocked = false;
   questionText.textContent = current ? current.text : '';
   answersContainer.innerHTML = '';
   optionButtons.length = 0;
@@ -1057,13 +1118,12 @@ function applyAnswer(optionIndex, button) {
   if (!current) return;
   surveyLocked = true;
 
+  state.answers[current.id] = optionIndex;
   state.history.push({
     order: [...state.order],
     stepIndex: state.stepIndex,
     answers: { ...state.answers },
   });
-
-  state.answers[current.id] = optionIndex;
 
   optionButtons.forEach((item) => {
     item.classList.toggle('selected', item === button);
@@ -1088,7 +1148,7 @@ function applyAnswer(optionIndex, button) {
         x: -16,
         duration: SURVEY_LEAVE_MS / 1000,
         stagger: 0.012,
-        ease: 'power2.in',
+        ease: 'steps(6)',
         onComplete: finish,
       });
       return;
@@ -1131,543 +1191,186 @@ function applyAnswer(optionIndex, button) {
 function determineVibe() {
   const ranked = rankVibes(state.answers);
   const chosen = ranked.length ? ranked[0].id : Object.keys(vibeThemes)[0];
+  const point = computePoint(ranked);
   state.activeVibe = chosen;
+  state.activeRanked = ranked;
+  state.activePoint = point;
+  state.activeTop = point.top;
+  state.historyVisible = true;
+
+  try {
+    recordSkyDay(chosen);
+  } catch (error) {
+  }
+  try {
+    const today = localDateKey();
+    state.skyHistory = readSkyHistory().filter((entry) => entry.date < today);
+  } catch (error) {
+    state.skyHistory = [];
+  }
+
   startVibeCreation(chosen);
+}
+
+function currentLocale() {
+  return document.documentElement.lang === 'en' ? 'en' : 'ru';
+}
+
+const LABEL_ALTERNATES = { right: 'left', left: 'right', top: 'bottom', bottom: 'top' };
+const LABEL_OFFSETS = [0, 14, -14, 28, -28, 42, -42];
+
+function labelBoxesOverlap(first, second, margin = 2) {
+  return !(
+    first.right + margin <= second.left
+    || second.right + margin <= first.left
+    || first.bottom + margin <= second.top
+    || second.bottom + margin <= first.top
+  );
+}
+
+function renderResultLabels(copy, locale) {
+  if (!vibeMapLabels) return;
+  vibeMapLabels.textContent = '';
+  const narrow = typeof window.matchMedia === 'function'
+    && window.matchMedia('(max-width: 600px)').matches;
+  const named = copy.top || [];
+  const ids = narrow ? named.slice(0, 1) : named;
+  if (!ids.length) return;
+
+  vibeMapLabels.classList.add('is-visible');
+  ids.forEach((id, index) => {
+    const anchor = SKY_ANCHORS[id];
+    const theme = vibeThemes[id];
+    if (!anchor || !theme) return;
+    const label = document.createElement('span');
+    label.className = `sky-map__label sky-map__label--${anchor.side}${index === 0 ? ' sky-map__label--lead' : ''}`;
+    label.textContent = translateFor(locale, theme.title);
+    label.dataset.side = anchor.side;
+    label.dataset.baseTop = ((1 - anchor.y) * 100).toFixed(2);
+    label.style.left = `${(anchor.x * 100).toFixed(2)}%`;
+    label.style.top = `${label.dataset.baseTop}%`;
+    label.style.setProperty('--label-index', String(index));
+    label.style.setProperty('--label-alpha', String(index === 0 ? 0.92 : index === 1 ? 0.72 : 0.62));
+    vibeMapLabels.appendChild(label);
+  });
+
+  const placed = [];
+  Array.from(vibeMapLabels.children).forEach((label, index) => {
+    let side = label.dataset.side;
+    const leader = index === 0;
+    let rect = label.getBoundingClientRect();
+    let attempt = 0;
+
+    while (placed.some((other) => labelBoxesOverlap(other, rect)) && attempt < LABEL_OFFSETS.length) {
+      if (attempt === 0 && !leader) {
+        side = LABEL_ALTERNATES[side] || side;
+        label.classList.remove(`sky-map__label--${label.dataset.side}`);
+        label.classList.add(`sky-map__label--${side}`);
+        label.dataset.side = side;
+      } else {
+        const offset = LABEL_OFFSETS[attempt] || 0;
+        label.style.top = `calc(${label.dataset.baseTop}% + ${offset}px)`;
+      }
+      attempt += 1;
+      rect = label.getBoundingClientRect();
+    }
+
+    if (placed.some((other) => labelBoxesOverlap(other, rect))) {
+      label.style.display = 'none';
+      return;
+    }
+    placed.push(rect);
+  });
+}
+
+function formatResult(locale) {
+  if (!state.activeRanked) return;
+  const copy = describeResult(state.activeRanked, state.activeTop, locale);
+  if (themeName) themeName.textContent = copy.headline;
+  if (vibeLead) {
+    vibeLead.textContent = copy.lead || '';
+    vibeLead.hidden = !copy.lead;
+  }
+  if (vibeMapSr) vibeMapSr.textContent = copy.srText;
+  if (vibeMap) vibeMap.setAttribute('aria-label', copy.sentence);
+  renderResultLabels(copy, locale);
+}
+
+function renderResultHistory() {
+  if (!vibeHistory) return;
+  const entries = state.skyHistory;
+  const hasHistory = entries.length > 0;
+  vibeHistory.hidden = !hasHistory;
+  if (vibeHistoryToggle) {
+    vibeHistoryToggle.hidden = !hasHistory;
+    vibeHistoryToggle.setAttribute('aria-pressed', String(state.historyVisible));
+  }
+  if (vibeHistoryLabel) {
+    vibeHistoryLabel.textContent = formatHistoryLabel(currentLocale(), entries.length);
+  }
+  if (resultRenderer) resultRenderer.setHistoryVisible(state.historyVisible);
 }
 
 function renderVibe(vibeKey) {
   const config = vibeThemes[vibeKey];
   if (!config) return;
 
-  screens.vibe.classList.remove('vibe-screen-reveal');
-  clearPaletteClasses();
-  document.body.classList.add(config.palette);
-  screens.vibe.dataset.vibe = vibeKey;
-
-  const isReady = READY_VIBES.has(vibeKey);
-  screens.vibe.classList.toggle('is-under-development', !isReady);
-  if (vibeDevelopment) vibeDevelopment.hidden = isReady;
-
-  themeName.textContent = config.title;
   themeDescription.textContent = config.description;
 
-  initVibeGame(vibeKey);
-  prepareVibeReveal();
-}
+  formatResult(currentLocale());
+  renderResultHistory();
+  prepareResultReveal();
 
-
-const TETRIS_COLS = 10;
-const TETRIS_ROWS = 20;
-const TETRIS_GRAVITY_MS = 800;
-const QUOTE_ROTATE_MS = 10000;
-const QUOTE_FADE_MS = 800;
-
-const TETRIS_SHAPES = [
-  { color: '#5be1ff', cells: [[0, 0, 0, 0], [1, 1, 1, 1], [0, 0, 0, 0], [0, 0, 0, 0]] },
-  { color: '#7f9bff', cells: [[1, 0, 0], [1, 1, 1], [0, 0, 0]] },
-  { color: '#ffb45b', cells: [[0, 0, 1], [1, 1, 1], [0, 0, 0]] },
-  { color: '#ffd76a', cells: [[1, 1], [1, 1]] },
-  { color: '#5bffb0', cells: [[0, 1, 1], [1, 1, 0], [0, 0, 0]] },
-  { color: '#b58cff', cells: [[0, 1, 0], [1, 1, 1], [0, 0, 0]] },
-  { color: '#ff6fa5', cells: [[1, 1, 0], [0, 1, 1], [0, 0, 0]] },
-];
-
-const game = {
-  active: false,
-  over: false,
-  gravityTimer: 0,
-  keyHandler: null,
-  restartHandler: null,
-  touchStart: null,
-  touchHandlers: null,
-  quoteTimer: 0,
-  quoteFadeTimer: 0,
-  quoteIndex: 0,
-  field: [],
-  piece: null,
-  context: null,
-  pendingStart: false,
-};
-
-const match3Game = createMatch3Game({
-  canvas: match3Canvas,
-  scoreEl: match3Score,
-  bestEl: match3Best,
-  comboEl: match3Combo,
-  statusEl: match3Status,
-  restartBtn: match3RestartBtn,
-  reducedMotion: reducedMotionPref,
-  onCelebrate: celebrateMatch3,
-});
-
-function celebrateMatch3({ combo }) {
-  if (!window.confetti || reducedMotionPref() || !match3Canvas) return;
-  const rect = match3Canvas.getBoundingClientRect();
-  if (!rect.width || !rect.height) return;
-  const compact = window.innerWidth < 600;
-  window.confetti({
-    particleCount: (compact ? 14 : 22) + combo * (compact ? 2 : 4),
-    spread: compact ? 42 : 52,
-    startVelocity: compact ? 14 : 18,
-    gravity: 0.72,
-    decay: 0.92,
-    scalar: compact ? 0.45 : 0.55,
-    ticks: 90,
-    zIndex: 40,
-    disableForReducedMotion: true,
-    colors: ['#80d8ff', '#b58cff', '#e8f4ff', '#5b8cff'],
-    origin: {
-      x: (rect.left + rect.width / 2) / window.innerWidth,
-      y: (rect.top + rect.height * 0.34) / window.innerHeight,
-    },
-  });
-}
-
-function createField() {
-  return Array.from({ length: TETRIS_ROWS }, () => new Array(TETRIS_COLS).fill(null));
-}
-
-function spawnPiece() {
-  const shape = TETRIS_SHAPES[Math.floor(Math.random() * TETRIS_SHAPES.length)];
-  const matrix = shape.cells.map((row) => [...row]);
-  return {
-    color: shape.color,
-    matrix,
-    x: Math.floor((TETRIS_COLS - matrix[0].length) / 2),
-    y: 0,
-  };
-}
-
-function collides(field, piece, offsetX, offsetY, matrix) {
-  const shape = matrix || piece.matrix;
-  for (let y = 0; y < shape.length; y += 1) {
-    for (let x = 0; x < shape[y].length; x += 1) {
-      if (!shape[y][x]) continue;
-      const boardX = piece.x + x + offsetX;
-      const boardY = piece.y + y + offsetY;
-      if (boardX < 0 || boardX >= TETRIS_COLS || boardY >= TETRIS_ROWS) return true;
-      if (boardY >= 0 && field[boardY][boardX]) return true;
-    }
-  }
-  return false;
-}
-
-function paintGame() {
-  const ctx = game.context;
-  if (!ctx) return;
-  const cell = tetrisCanvas.width / TETRIS_COLS;
-  ctx.clearRect(0, 0, tetrisCanvas.width, tetrisCanvas.height);
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
-  ctx.lineWidth = 0.5;
-  ctx.beginPath();
-  for (let x = 1; x < TETRIS_COLS; x += 1) {
-    ctx.moveTo(x * cell, 0);
-    ctx.lineTo(x * cell, tetrisCanvas.height);
-  }
-  for (let y = 1; y < TETRIS_ROWS; y += 1) {
-    ctx.moveTo(0, y * cell);
-    ctx.lineTo(tetrisCanvas.width, y * cell);
-  }
-  ctx.stroke();
-
-  game.field.forEach((row, y) => {
-    row.forEach((value, x) => {
-      if (!value) return;
-      ctx.fillStyle = value;
-      ctx.globalAlpha = 0.55;
-      ctx.fillRect(x * cell + 1, y * cell + 1, cell - 2, cell - 2);
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = value;
-      ctx.lineWidth = 1;
-      ctx.strokeRect(x * cell + 1.5, y * cell + 1.5, cell - 3, cell - 3);
+  if (resultRenderer) {
+    resultRenderer.setData({
+      ranked: state.activeRanked,
+      top: state.activeTop,
+      point: state.activePoint,
+      history: state.skyHistory,
     });
+    resultRenderer.setHistoryVisible(state.historyVisible);
+  }
+}
+
+if (vibeHistoryToggle) {
+  vibeHistoryToggle.addEventListener('click', () => {
+    state.historyVisible = !state.historyVisible;
+    vibeHistoryToggle.setAttribute('aria-pressed', String(state.historyVisible));
+    if (resultRenderer) resultRenderer.setHistoryVisible(state.historyVisible);
   });
-
-  if (!game.piece) return;
-  game.piece.matrix.forEach((row, y) => {
-    row.forEach((value, x) => {
-      if (!value) return;
-      const boardX = game.piece.x + x;
-      const boardY = game.piece.y + y;
-      if (boardY < 0) return;
-      ctx.fillStyle = game.piece.color;
-      ctx.globalAlpha = 0.85;
-      ctx.fillRect(boardX * cell + 1, boardY * cell + 1, cell - 2, cell - 2);
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = game.piece.color;
-      ctx.strokeRect(boardX * cell + 1.5, boardY * cell + 1.5, cell - 3, cell - 3);
-    });
-  });
-}
-
-function lockPiece() {
-  let overflowed = false;
-  game.piece.matrix.forEach((row, y) => {
-    row.forEach((value, x) => {
-      if (!value) return;
-      const boardY = game.piece.y + y;
-      const boardX = game.piece.x + x;
-      if (boardY < 0) {
-        overflowed = true;
-        return;
-      }
-      game.field[boardY][boardX] = game.piece.color;
-    });
-  });
-  if (overflowed) {
-    endVibeGame();
-    return;
-  }
-  clearLines();
-  game.piece = spawnPiece();
-  if (collides(game.field, game.piece, 0, 0)) endVibeGame();
-}
-
-function clearLines() {
-  for (let y = TETRIS_ROWS - 1; y >= 0; y -= 1) {
-    if (game.field[y].every((value) => value)) {
-      game.field.splice(y, 1);
-      game.field.unshift(new Array(TETRIS_COLS).fill(null));
-      y += 1;
-    }
-  }
-}
-
-function stepPiece() {
-  if (!game.active || game.over) return;
-  if (!collides(game.field, game.piece, 0, 1)) {
-    game.piece.y += 1;
-  } else {
-    lockPiece();
-  }
-  paintGame();
-}
-
-function movePiece(direction) {
-  if (!game.active || game.over) return;
-  if (!collides(game.field, game.piece, direction, 0)) {
-    game.piece.x += direction;
-    paintGame();
-  }
-}
-
-function rotatePiece() {
-  if (!game.active || game.over) return;
-  const rotated = game.piece.matrix[0].map((_, index) =>
-    game.piece.matrix.map((row) => row[index]).reverse()
-  );
-  if (!collides(game.field, game.piece, 0, 0, rotated)) {
-    game.piece.matrix = rotated;
-  } else if (!collides(game.field, game.piece, 1, 0, rotated)) {
-    game.piece.x += 1;
-    game.piece.matrix = rotated;
-  } else if (!collides(game.field, game.piece, -1, 0, rotated)) {
-    game.piece.x -= 1;
-    game.piece.matrix = rotated;
-  }
-  paintGame();
-}
-
-/*
- * Gravity runs on a plain timeout instead of a requestAnimationFrame loop:
- * the board only changes once per TETRIS_GRAVITY_MS, so a 60 Hz loop spent
- * almost every frame doing nothing. Canvas repaints happen on actual piece
- * movement, which is where the visual update is needed anyway.
- */
-function scheduleGravity() {
-  if (!game.active || game.over) return;
-  window.clearTimeout(game.gravityTimer);
-  game.gravityTimer = window.setTimeout(() => {
-    game.gravityTimer = 0;
-    if (!game.active || game.over) return;
-    stepPiece();
-    scheduleGravity();
-  }, TETRIS_GRAVITY_MS);
-}
-
-function handleTetrisInput(event) {
-  if (!game.active || game.over) return;
-  if (!screens.vibe.classList.contains('active')) return;
-  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
-  switch (event.code) {
-    case 'KeyA':
-      event.preventDefault();
-      movePiece(-1);
-      break;
-    case 'KeyD':
-      event.preventDefault();
-      movePiece(1);
-      break;
-    case 'KeyS':
-      event.preventDefault();
-      stepPiece();
-      break;
-    case 'KeyW':
-      event.preventDefault();
-      rotatePiece();
-      break;
-    default:
-      break;
-  }
-}
-
-function showQuote(index) {
-  if (!vibeQuoteText) return;
-  const quotes = state.quoteList;
-  if (!quotes || !quotes.length) return;
-  const key = quotes[index % quotes.length];
-  vibeQuoteText.textContent = '';
-  vibeQuoteText.appendChild(document.createTextNode(key));
-}
-
-function rotateQuote() {
-  const quotes = state.quoteList;
-  if (!vibeQuoteText || !quotes || quotes.length < 2) return;
-  vibeQuoteText.style.opacity = '0';
-  game.quoteFadeTimer = window.setTimeout(() => {
-    game.quoteFadeTimer = 0;
-    game.quoteIndex = (game.quoteIndex + 1) % quotes.length;
-    showQuote(game.quoteIndex);
-    vibeQuoteText.style.opacity = '1';
-  }, QUOTE_FADE_MS);
-}
-
-function stopVibeGame() {
-  clearGameStartTimer();
-  stopVibeReveal();
-  match3Game.stop();
-  if (game.gravityTimer) {
-    window.clearTimeout(game.gravityTimer);
-    game.gravityTimer = 0;
-  }
-  if (game.quoteTimer) {
-    window.clearInterval(game.quoteTimer);
-    game.quoteTimer = 0;
-  }
-  if (game.quoteFadeTimer) {
-    window.clearTimeout(game.quoteFadeTimer);
-    game.quoteFadeTimer = 0;
-  }
-  if (game.keyHandler) {
-    window.removeEventListener('keydown', game.keyHandler);
-    game.keyHandler = null;
-  }
-  if (game.restartHandler && tetrisRestartBtn) {
-    tetrisRestartBtn.removeEventListener('click', game.restartHandler);
-    game.restartHandler = null;
-  }
-  if (game.touchHandlers && tetrisCanvas) {
-    const { touchStart, touchMove, touchEnd } = game.touchHandlers;
-    tetrisCanvas.removeEventListener('touchstart', touchStart);
-    tetrisCanvas.removeEventListener('touchmove', touchMove);
-    tetrisCanvas.removeEventListener('touchend', touchEnd);
-    game.touchHandlers = null;
-  }
-  game.touchStart = null;
-  game.active = false;
-  game.over = false;
-  game.piece = null;
-  game.pendingStart = false;
-  hideGameOver();
-}
-
-function onTetrisTouchStart(event) {
-  if (!game.active || game.over) return;
-  const touch = event.changedTouches[0];
-  if (!touch) return;
-  game.touchStart = { x: touch.clientX, y: touch.clientY, moved: false };
-}
-
-function onTetrisTouchMove(event) {
-  if (!game.active || game.over || !game.touchStart) return;
-  const touch = event.changedTouches[0];
-  if (!touch) return;
-  if (event.cancelable) event.preventDefault();
-  const cell = tetrisCanvas.width / TETRIS_COLS;
-  const threshold = Math.max(18, cell);
-  const deltaX = touch.clientX - game.touchStart.x;
-  if (Math.abs(deltaX) >= threshold) {
-    const steps = Math.trunc(deltaX / threshold);
-    for (let index = 0; index < Math.abs(steps); index += 1) {
-      movePiece(deltaX > 0 ? 1 : -1);
-    }
-    game.touchStart.x += steps * threshold;
-    game.touchStart.moved = true;
-  }
-}
-
-function onTetrisTouchEnd(event) {
-  if (!game.active || game.over || !game.touchStart) return;
-  const touch = event.changedTouches[0];
-  if (!touch) {
-    game.touchStart = null;
-    return;
-  }
-  const deltaX = touch.clientX - game.touchStart.x;
-  const deltaY = touch.clientY - game.touchStart.y;
-  const isTap = !game.touchStart.moved && Math.abs(deltaX) < 12 && Math.abs(deltaY) < 12;
-  if (isTap) {
-    if (event.cancelable) event.preventDefault();
-    rotatePiece();
-  } else if (!game.touchStart.moved && deltaY > 36) {
-    if (event.cancelable) event.preventDefault();
-    stepPiece();
-  }
-  game.touchStart = null;
-}
-
-function bindTetrisTouch() {
-  if (!tetrisCanvas) return;
-  const touchStart = onTetrisTouchStart;
-  const touchMove = onTetrisTouchMove;
-  const touchEnd = onTetrisTouchEnd;
-  tetrisCanvas.addEventListener('touchstart', touchStart, { passive: true });
-  tetrisCanvas.addEventListener('touchmove', touchMove, { passive: false });
-  tetrisCanvas.addEventListener('touchend', touchEnd, { passive: false });
-  game.touchHandlers = { touchStart, touchMove, touchEnd };
-}
-
-function hideGameOver() {
-  if (tetrisGameOver) {
-    tetrisGameOver.hidden = true;
-    tetrisGameOver.classList.remove('is-visible');
-  }
-}
-
-function showGameOver() {
-  if (!tetrisGameOver) return;
-  tetrisGameOver.hidden = false;
-  void tetrisGameOver.offsetWidth;
-  tetrisGameOver.classList.add('is-visible');
-}
-
-function startTetrisLoop() {
-  if (!game.context) return;
-  game.pendingStart = false;
-  game.field = createField();
-  game.piece = spawnPiece();
-  game.active = true;
-  game.over = false;
-  hideGameOver();
-  paintGame();
-  scheduleGravity();
-}
-
-function focusTetrisCanvas() {
-  if (!tetrisCanvas || !screens.vibe.classList.contains('active')) return;
-  try { tetrisCanvas.focus({ preventScroll: true }); } catch (error) { tetrisCanvas.focus(); }
-}
-
-function startQuoteRotation() {
-  if (game.quoteTimer) return;
-  if (state.quoteList && state.quoteList.length > 1) {
-    game.quoteTimer = window.setInterval(rotateQuote, QUOTE_ROTATE_MS);
-  }
-}
-
-function startPendingVibeGame() {
-  if (!game.pendingStart) return;
-  if (state.activeVibe === 'cosmos') {
-    game.pendingStart = false;
-    startQuoteRotation();
-    match3Game.start();
-    return;
-  }
-  focusTetrisCanvas();
-  startTetrisLoop();
-}
-
-function initVibeGame(vibeKey) {
-  stopVibeGame();
-  const config = vibeThemes[vibeKey];
-  const isNight = vibeKey === 'night' && vibeGame && tetrisCanvas;
-  const isCosmos = vibeKey === 'cosmos' && vibeGame && match3Canvas;
-
-  if (!isNight && !isCosmos) {
-    if (vibeGame) vibeGame.hidden = true;
-    if (tetrisBox) tetrisBox.hidden = true;
-    if (match3Box) match3Box.hidden = true;
-    state.quoteList = null;
-    return;
-  }
-
-  if (vibeGame) vibeGame.hidden = false;
-  state.quoteList = Array.isArray(config.quotes) ? config.quotes : null;
-  game.quoteIndex = 0;
-  if (vibeQuoteText) vibeQuoteText.style.opacity = '1';
-  showQuote(0);
-
-  if (isNight) {
-    if (match3Box) match3Box.hidden = true;
-    if (tetrisBox) tetrisBox.hidden = false;
-
-    game.context = tetrisCanvas.getContext('2d');
-
-    game.keyHandler = handleTetrisInput;
-    window.addEventListener('keydown', game.keyHandler);
-
-    game.restartHandler = restartVibeGame;
-    if (tetrisRestartBtn) {
-      tetrisRestartBtn.addEventListener('click', game.restartHandler);
-    }
-
-    bindTetrisTouch();
-
-    if (screens.vibe.classList.contains('active')) {
-      focusTetrisCanvas();
-      startTetrisLoop();
-    } else {
-      game.pendingStart = true;
-      game.field = createField();
-      game.piece = spawnPiece();
-      game.over = false;
-      hideGameOver();
-      paintGame();
-    }
-
-    if (state.quoteList && state.quoteList.length > 1) {
-      game.quoteTimer = window.setInterval(rotateQuote, QUOTE_ROTATE_MS);
-    }
-    return;
-  }
-
-  if (tetrisBox) tetrisBox.hidden = true;
-  if (match3Box) match3Box.hidden = false;
-  match3Game.init();
-
-  if (screens.vibe.classList.contains('active')) {
-    game.pendingStart = false;
-    startQuoteRotation();
-    match3Game.start();
-  } else {
-    game.pendingStart = true;
-  }
-}
-
-function restartVibeGame() {
-  window.clearTimeout(game.gravityTimer);
-  game.gravityTimer = 0;
-  startTetrisLoop();
-}
-
-function endVibeGame() {
-  if (game.over) return;
-  game.over = true;
-  window.clearTimeout(game.gravityTimer);
-  game.gravityTimer = 0;
-  showGameOver();
 }
 
 function resetSurvey() {
   cancelVibeCreation();
+  surveyToken += 1;
+  surveyLocked = false;
+  if (surveyLeaveTimer !== null) {
+    window.clearTimeout(surveyLeaveTimer);
+    surveyLeaveTimer = null;
+  }
+  if (surveyEnterTimer !== null) {
+    window.clearTimeout(surveyEnterTimer);
+    surveyEnterTimer = null;
+  }
+  if (surveyStage) surveyStage.classList.remove('is-leave', 'is-enter');
+  if (questionText) {
+    questionText.style.removeProperty('transform');
+    questionText.style.removeProperty('translate');
+    questionText.style.removeProperty('opacity');
+    questionText.style.removeProperty('visibility');
+    if (motionState.gsap) motionState.gsap.killTweensOf(questionText);
+  }
+  if (answersContainer) answersContainer.classList.remove('is-locked');
   state.order = [questions[0].id];
   state.stepIndex = 0;
   state.answers = {};
   state.history = [];
   state.activeVibe = null;
   renderQuestion();
-  if (!swipeToScreen('survey', true)) showScreen('survey');
+  wipeToSurvey(() => {
+    showScreen('survey');
+    focusQuestion();
+  });
 }
 
 function handleBackRequest() {
@@ -1692,35 +1395,40 @@ if (answersContainer) {
 }
 
 startButton.addEventListener('click', () => {
+  burstHome();
   resetSurvey();
 });
 
 function performReturn() {
   closeVibeMenu();
   cancelVibeCreation();
-  stopVibeGame();
+  stopVibeInteraction();
   state.order = [];
   state.stepIndex = 0;
   state.answers = {};
   state.history = [];
   state.activeVibe = null;
+  state.activeRanked = null;
+  state.activePoint = null;
+  state.activeTop = null;
+  state.skyHistory = [];
+  state.historyVisible = true;
   state.shareVibeKey = null;
-  clearPaletteClasses();
-  delete screens.vibe.dataset.vibe;
   delete screens.share.dataset.vibe;
   if (window.location.hash) {
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
   }
-  const leavingSurvey = pageShell && pageShell.dataset.activeScreen === 'survey';
-  if (leavingSurvey && swipeToScreen('home', false)) return;
-  showScreen('home');
+  flowTo('home', () => showScreen('home'));
 }
 
 vibeMenuToggle.addEventListener('click', () => {
   const isOpen = !vibeMenu.hidden;
   vibeMenu.hidden = isOpen;
   vibeMenuToggle.setAttribute('aria-expanded', String(!isOpen));
-  if (!isOpen) animateMenuOpen(vibeMenu);
+  if (!isOpen) {
+    animateMenuOpen(vibeMenu);
+    vibeMenu.querySelector('[role="menuitem"]')?.focus();
+  }
 });
 
 vibeReturnAction.addEventListener('click', performReturn);
@@ -1731,18 +1439,32 @@ vibeShareAction.addEventListener('click', () => {
   window.location.hash = `/share/${vibeShareSlugs[vibeKey]}`;
 });
 shareButton.addEventListener('click', shareCurrentVibe);
-window.addEventListener('hashchange', handleHashRoute);
-window.addEventListener('vibe-language-change', () => {
+window.addEventListener('hashchange', () => handleHashRoute(true));
+window.addEventListener('vibe-language-change', (event) => {
   if (state.shareVibeKey) {
     shareVibeName.textContent = vibeThemes[state.shareVibeKey].title;
   } else if (screens.share.classList.contains('active')) {
     shareVibeName.textContent = 'Неизвестный вайб';
   }
-  if (state.quoteList && state.quoteList.length) {
-    showQuote(game.quoteIndex);
+  const locale = event.detail && event.detail.language === 'en' ? 'en' : 'ru';
+  if (state.activeRanked) {
+    formatResult(locale);
+    renderResultHistory();
   }
   shareFeedback.textContent = '';
 });
+
+let labelResizeTimer = null;
+window.addEventListener('resize', () => {
+  if (!state.activeRanked || !screens.vibe.classList.contains('active')) return;
+  if (labelResizeTimer !== null) window.clearTimeout(labelResizeTimer);
+  labelResizeTimer = window.setTimeout(() => {
+    labelResizeTimer = null;
+    if (!state.activeRanked) return;
+    const locale = currentLocale();
+    renderResultLabels(describeResult(state.activeRanked, state.activeTop, locale), locale);
+  }, 150);
+}, { passive: true });
 document.addEventListener('click', (event) => {
   if (!event.target.closest('.vibe-navigation') && !vibeMenu.hidden) {
     closeVibeMenu();
@@ -1750,18 +1472,14 @@ document.addEventListener('click', (event) => {
 });
 
 document.addEventListener('visibilitychange', () => {
+  if (creationTimeline || resultTimeline) finishVibeSequence();
   if (document.hidden) return;
-  if (vibeRevealTimeline) {
-    vibeRevealTimeline.progress(1);
-    vibeRevealTimeline = null;
-  }
   if (shareRevealTimeline) {
     shareRevealTimeline.progress(1);
     shareRevealTimeline = null;
   }
-  if (game.pendingStart && screens.vibe.classList.contains('active')) {
-    startPendingVibeGame();
-  }
+  if (resultRenderer) resultRenderer.redraw();
+  if (creationRenderer) creationRenderer.redraw();
 });
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !vibeMenu.hidden) {
@@ -1776,7 +1494,10 @@ if (profileToggle && profileMenu) {
     const open = profileMenu.hidden;
     profileMenu.hidden = !open;
     profileToggle.setAttribute('aria-expanded', String(open));
-    if (open) animateMenuOpen(profileMenu);
+    if (open) {
+      animateMenuOpen(profileMenu);
+      profileMenu.querySelector('.profile-menu__item')?.focus();
+    }
     if (!open) closeLanguageOptions();
   });
 
@@ -1809,13 +1530,26 @@ function reducedMotionPref() {
 }
 
 initI18n('ru');
-initGlassTilt();
 renderQuestion();
+initSkyMaps();
+initWipe({ reducedMotion: reducedMotionPref });
+initStarfield();
 showScreen('home');
 handleHashRoute();
-
-initSky();
-initMoon3D();
+wipeReady = true;
+try {
+  const debugParams = new URLSearchParams(window.location.search);
+  if (debugParams.get('debug') === 'map') {
+    window.__skyMap = {
+      calibration: skyCalibration,
+      anchors: SKY_ANCHORS,
+      computePoint,
+      describeResult,
+      formatHistoryLabel,
+    };
+  }
+} catch (error) {
+}
 
 let audioPrimed = false;
 

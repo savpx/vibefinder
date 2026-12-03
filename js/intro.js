@@ -1,10 +1,17 @@
+import { motion } from './motion.js?v=3';
 
-import { motion } from './motion.js?v=2';
+/*
+ * First-visit black curtain.
+ *
+ * The pixel design has no bloom, vignette or animated grain: the intro is a
+ * plain black plate that lifts in discrete steps. `?intro=full|short|none`
+ * still controls it, and any pointer/key gesture skips it.
+ */
 
 const STORAGE_KEY = 'vibefinder:entrance:v1';
 
-const FULL_HOLD_MS = 850; 
-const FULL_FADE_MS = 1150; 
+const FULL_HOLD_MS = 850;
+const FULL_FADE_MS = 1150;
 const SHORT_HOLD_MS = 40;
 const SHORT_FADE_MS = 320;
 const SETTLE_MARGIN_MS = 600;
@@ -52,9 +59,6 @@ function forcedMode() {
 
 function playGsapIntro(veil, mode) {
   const gsap = motion.gsap;
-  const bloom = veil.querySelector('.cinematic-intro__bloom');
-  const vignette = veil.querySelector('.cinematic-intro__vignette');
-  const grain = veil.querySelector('.cinematic-intro__grain');
   const full = mode === 'full';
   const hold = (full ? FULL_HOLD_MS : SHORT_HOLD_MS) / 1000;
   const fade = (full ? FULL_FADE_MS : SHORT_FADE_MS) / 1000;
@@ -91,7 +95,7 @@ function playGsapIntro(veil, mode) {
     gsap.to(veil, {
       autoAlpha: 0,
       duration: skip ? SKIP_FADE_MS / 1000 : fade,
-      ease: 'power2.inOut',
+      ease: 'steps(8)',
       onComplete: settle,
     });
   };
@@ -112,37 +116,11 @@ function playGsapIntro(veil, mode) {
   listen(window, 'pagehide', settle);
 
   gsap.set(veil, { autoAlpha: 1 });
-  if (bloom) gsap.set(bloom, { opacity: 0, scale: full ? 0.72 : 0.9 });
-  if (vignette) gsap.set(vignette, { opacity: 0 });
-  if (grain) gsap.set(grain, { opacity: 0 });
-
   timeline = gsap.timeline({ onComplete: settle });
-  if (bloom) {
-    timeline.to(bloom, {
-      opacity: full ? 0.5 : 0.45,
-      scale: full ? 1.12 : 1.04,
-      duration: full ? 1.9 : 0.42,
-      ease: 'power3.out',
-    }, 0);
-  }
-  if (vignette) {
-    timeline.to(vignette, {
-      opacity: full ? 1 : 0.6,
-      duration: full ? 0.7 : 0.36,
-      ease: 'power2.out',
-    }, 0);
-  }
-  if (grain) {
-    timeline.to(grain, {
-      opacity: full ? 0.22 : 0.18,
-      duration: full ? 1.2 : 0.42,
-      ease: 'power2.out',
-    }, 0);
-  }
   timeline.to(veil, {
     autoAlpha: 0,
     duration: fade,
-    ease: 'power2.inOut',
+    ease: 'steps(8)',
   }, hold);
 }
 

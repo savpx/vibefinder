@@ -28,7 +28,7 @@ export function initMotion() {
 
   if (motion.enabled) {
     root.classList.add('motion-gsap');
-    gsap.defaults({ ease: 'power3.out', duration: 0.7 });
+    gsap.defaults({ ease: 'steps(5)', duration: 0.7 });
     // Never let a background tab freeze a reveal halfway: GSAP should use real
     // elapsed time, not clamp every throttled frame to ~33ms.
     gsap.ticker.lagSmoothing(0);

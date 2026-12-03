@@ -5,17 +5,24 @@
 **Live site:** [vibefinder.tech](https://vibefinder.tech)
 
 Vibe Finder is a small, static, bilingual mood-quiz website. A visitor answers
-10 adaptive questions, gets one of 14 atmosphere profiles, can explore the
-result, and can share a theme-specific link.
+10 adaptive questions, gets one of 14 atmosphere profiles, and sees where that
+answer lands on a sky map of the 14 atmospheres. The result can be shared as a
+theme-specific link.
 
 The project is built with native HTML, CSS, and JavaScript modules. It has no
 frontend framework, package manager, or build step. A small set of runtime
 libraries is vendored locally under `js/vendor/`:
 
-- **GSAP 3** — timeline orchestration for the intro, creation, result, share,
-  survey, and screen transitions;
+- **GSAP 3** — timeline orchestration for the intro, creation-to-result handoff,
+  result reveal, share, and survey;
 - **Howler.js** — audio playback and Web Audio gain fades;
-- **canvas-confetti** — a short celebration burst on match-3 combos.
+- **canvas-confetti** — removed with the mini-games; it is no longer part of the
+  vendor set.
+
+The home screen is a low-resolution 2D starfield canvas. There is no WebGL
+requirement and no moon: the old moon modules and textures are gone.
+Press Start 2P is bundled locally under
+`fonts/pressstart2p/` (SIL OFL 1.1).
 
 There is no CDN dependency and no bundler. Keep the static architecture unless
 a change specifically requires a different one.
@@ -29,9 +36,9 @@ a change specifically requires a different one.
 - [Application architecture](#application-architecture)
 - [Question data and scoring](#question-data-and-scoring)
 - [Atmosphere data and share routes](#atmosphere-data-and-share-routes)
+- [Sky map and history](#sky-map-and-history)
 - [Localization](#localization)
 - [Motion, canvas, and audio](#motion-canvas-and-audio)
-- [Mini-games](#mini-games)
 - [Accessibility and responsive behavior](#accessibility-and-responsive-behavior)
 - [Deployment and cache busting](#deployment-and-cache-busting)
 - [Guidelines for AI coding agents](#guidelines-for-ai-coding-agents)
@@ -39,52 +46,58 @@ a change specifically requires a different one.
 
 ## Product flow
 
-1. **Home:** users can start the quiz or open the profile menu. The page is a
-   full-screen cosmic hero with a large moon horizon and pointer/scroll motion.
+1. **Home:** a full-screen pixel starfield with a typed title and one button.
+   The profile menu (language, Discord) sits in the top-right corner.
 2. **Quiz:** 10 questions are selected from the question bank. The next
    question is adaptive: it is chosen to help distinguish between the leading
    atmosphere candidates. Users can go back and change a previous answer.
-3. **Creation:** a constellation animation and transition sound play while the
-   result is prepared.
-4. **Result:** the page shows the selected atmosphere, description, palette,
-   and a mini-game with rotating quotes for the Night and Cosmos atmospheres.
+3. **Creation:** the same sky map used on the result appears at a smaller scale.
+   Fourteen pixel blocks switch on, travel to their fixed anchor positions, and
+   a pink marker is born and steps to the answer's place between them.
+4. **Result:** the sky map settles into the result screen. The generated
+   headline and lead name the nearest stars, followed by the atmosphere
+   description. When past days exist, a toggle under the map shows or hides
+   their dotted trail; on a first visit the history strip is absent entirely.
 5. **Share:** a stable hash route displays a share card for the selected
-   atmosphere. The native share API is used when available; otherwise the app
-   copies a share message and URL to the clipboard.
+   atmosphere, with a small map that lights only the leader star. The native
+   share API is used when available; otherwise the app copies a share message
+   and URL to the clipboard.
 
 The quiz state exists in memory only. Answers and the current result are not
-saved across reloads.
+saved across reloads. The result history keeps one point per local day under
+`vibefinder:sky:history:v1`.
 
 ## Current feature status
 
 The application contains 14 atmosphere definitions and 10 questions, each
-with 4 answer options. The `night` atmosphere has a complete Tetris mini-game;
-`cosmos` has a complete match-3 mini-game. Other results are intentionally
-marked as “under development” by `READY_VIBES` in `js/app.js`; do not imply
-that their games are implemented.
+with 4 answer options. All 14 atmospheres have a visible description and a
+place on the result sky map. There are no mini-games and no “under
+development” results.
 
 ## Repository map
 
 ```text
 index.html                  Static markup for every screen and shared menu
 css/style.css               Design tokens, responsive layout, themes, effects
-js/app.js                   Screens, quiz flow, scoring integration, sharing,
-                            Night Tetris, and audio
+js/app.js                   Screens, quiz flow, scoring integration, sky map
+                            handoff, result interaction, sharing, and audio
 js/motion.js                GSAP feature detection, reduced-motion policy,
                             timeline helpers
-js/games/match3.js          Cosmos match-3 board, scoring, input, and cleanup
-js/intro.js                 First-visit cinematic intro and skip behavior
-js/moon3d.js                WebGL home moon: rotating real-texture sphere on
-                            pure black (graceful fallback to js/sky.js)
-js/sky.js                   2D moon fallback; no starfield or particle loop
+js/sky-map.js               Sky map geometry, generated result copy, pixel
+                            canvas renderer, drag visuals, share mini-map
+js/starfield.js             Home and survey starfield, typewriter, press boost
+js/wipe.js                  4 px-cell diagonal pixel wipe for home -> survey
+js/intro.js                 First-visit black curtain and skip behavior
 js/i18n/index.js            Russian/English string catalog and DOM translation
 js/data/questions.js        Question text, options, and vibe weights
 js/data/scoring.js          Score calculation, ranking, adaptive next question
-js/data/themes.js           Atmosphere metadata, quotes, and share-slug mapping
-js/vendor/                  Locally vendored GSAP, Howler, and canvas-confetti
-                            plus their license notices
-img/                        Favicons, touch icon, and the moon map/disc textures
-fonts/                      Local Belepotan WOFF2 fonts and legacy fallbacks
+js/data/themes.js           Atmosphere metadata and share-slug mapping
+js/data/skyAnchors.js       Fixed 14-star anchor table for the sky map
+js/data/history.js          One-point-per-day result history and storage guard
+js/vendor/                  Locally vendored GSAP and Howler plus their
+                            license notices
+img/                        Favicons and touch icon
+fonts/pressstart2p/         Local Press Start 2P WOFF2 subsets and OFL licence
 audio/ui/                   Button and result-transition sounds
 vercel.json                 Static deployment headers and cache policy
 ```
@@ -121,9 +134,9 @@ The main screen registry is:
 | Screen key | Element | Purpose |
 | --- | --- | --- |
 | `home` | `#home-screen` | Cosmic hero and profile menu |
-| `survey` | `#survey-screen` | Adaptive questionnaire and progress |
-| `creation` | `#creation-screen` | Constellation transition |
-| `vibe` | `#vibe-screen` | Result, description, optional game |
+| `survey` | `#survey-screen` | Adaptive questionnaire, progress, ambient starfield |
+| `creation` | `#creation-screen` | Sky map formation and handoff |
+| `vibe` | `#vibe-screen` | Sky map result, generated copy, description |
 | `share` | `#share-screen` | Share card opened by a hash route |
 
 The JS modules query DOM elements by ID and CSS class. Preserve these IDs and
@@ -139,12 +152,17 @@ The `state` object in `js/app.js` stores:
 - `answers`: selected option index for each question ID.
 - `history`: snapshots used by the back button.
 - `activeVibe`: the current result key.
+- `activeRanked`, `activePoint`, `activeTop`: the scored ranking, computed map
+  point, and named star ids for the current result.
+- `skyHistory`: past-day entries drawn under the map (today's entry is the
+  marker itself).
+- `historyVisible`: whether the past-day layer is shown.
 - `shareVibeKey`: the key currently rendered on the share screen.
-- `quoteList`: quotes for the active mini-game, if present.
 
 `surveyLocked` prevents double submissions while an answer transition is in
-progress. Timers, audio, Tetris listeners, and the match-3 animation loop are
-explicitly cleaned up when leaving their screens.
+progress. Creation timelines, result timelines, the sky-map renderers, pointer
+parallax, drag state, and audio are explicitly cleaned up when leaving their
+screens.
 
 ### Main flow functions
 
@@ -153,9 +171,17 @@ explicitly cleaned up when leaving their screens.
   `applyAnswer()`.
 - `applyAnswer()` records a history snapshot, stores the choice, selects the
   next question, and finishes the quiz after the last answer.
-- `determineVibe()` calls `rankVibes()` and starts the creation sequence.
-- `renderVibe()` applies the theme palette, description, development status,
-  and game setup.
+- `determineVibe()` calls `rankVibes()`, `computePoint()`, records today's
+  history entry, and starts the creation sequence.
+- `startVibeCreation()` builds the creation timeline or the reduced-motion
+  fallback.
+- `handoffToResult()` renders the result, swaps screens in one frame, and starts
+  the result reveal.
+- `renderVibe()` writes the description, generated copy, labels, history, and
+  renderer data. There is no body palette class: the share card is tinted
+  through `#share-screen[data-vibe]`, and the result stays pure black.
+- `formatResult()` renders the localized headline, lead, screen-reader text, and
+  the three map labels. It runs again on `vibe-language-change`.
 - `handleHashRoute()` handles `#/share/<slug>` and `#home`.
 - `performReturn()` resets result/quiz state and returns to the home screen.
 
@@ -256,10 +282,12 @@ Current atmosphere IDs:
 | `retro` | Nostalgic |
 | `cozy` | Cozy Vibes |
 
-Each theme has a `title`, `description`, and `palette` class. The Night and
-Cosmos themes also have a `quotes` array. Share slugs must remain unique and
-URL-safe because the route parser accepts lowercase letters, digits, and
-hyphens:
+Each theme has a `title`, a `titleGen`, and a `description`. `titleGen` is the
+Russian genitive form used after «примесью» and «каплей» in the result lead
+(`Затерянного в космосе`, `Меланхоличного`); it is not translated, because
+English uses the nominative title in the same slot. Share slugs must remain
+unique and URL-safe because the route parser accepts lowercase letters, digits,
+and hyphens:
 
 ```text
 #/share/<share-slug>
@@ -270,12 +298,66 @@ When adding or renaming an atmosphere, update all of the following together:
 1. `vibeThemes` and the share-slug maps in `js/data/themes.js`;
 2. answer weights in `js/data/questions.js`;
 3. English translations in `js/i18n/index.js`;
-4. palette styles in `css/style.css`;
-5. `READY_VIBES` and game behavior in `js/app.js`, if the game is implemented;
+4. its share tint rules in `css/style.css` (`#share-screen[data-vibe=…]`);
+5. a fixed anchor in `js/data/skyAnchors.js` (same id, `x`/`y` in the unit
+   square, and a hand-set label `side`);
 6. any tests or documentation that enumerate atmosphere IDs.
 
-`READY_VIBES` in `js/app.js` currently contains `night` and `cosmos`. A theme
-having a palette and description does not mean that its mini-game is complete.
+The share card keeps its per-vibe tint through `#share-screen[data-vibe=…]`:
+each vibe picks one of the eight palette colours as its accent, and the tint is
+a low-opacity checkerboard rather than a gradient. The card carries the
+`VIBE FINDER` wordmark, a 24-cell mini-map (4 px cells) with only the leader
+star lit, and a 44 px return control. The result screen deliberately has no
+tint: it is one black sky with a single pink point.
+
+## Sky map and history
+
+`js/sky-map.js` owns both the geometry and the canvas renderer.
+
+- `computePoint(ranked)` turns the normalized scores into shares with
+  `share_i = norm_i ** 1.8 / Σ norm_j ** 1.8`, then takes the weighted anchor
+  average. A point within `0.02` of the anchor centroid is the no-signal case;
+  otherwise it is clamped to `[0.08, 0.92]` and pushed at least `0.035` units
+  away from the nearest anchor.
+- `describeResult(ranked, top, locale)` builds the headline, lead, sentence, and
+  screen-reader text for Russian or English from one copy table. It never uses
+  numerals, so no plural forms are needed. `top` contains the named stars:
+  the leader, the runner-up when `share₂ / share₁ ≥ 0.55`, and a third when
+  `share₃ ≥ 0.6 × share₁`. Russian leads put the named runner-up and third star
+  in `titleGen` after «примесью» / «каплей»; the headline, the pair form, and
+  the screen-reader sentences keep the nominative `title`.
+- `formatHistoryLabel(locale, count)` uses the separator form
+  `Прошлые дни · N` / `Past days · N`.
+- `createSkyRenderer()` mounts one canvas. `setData()` stores the ranking and
+  point, `setVisual()` drives the creation and result stages, `settle()` draws
+  the final frame, and `stop()`/`destroy()` release observers and listeners.
+- `drawShareMap(canvas, leaderId)` draws the small share-card map: all 14
+  anchors dim, only the leader lit.
+
+The renderer is a low-resolution square canvas (4 CSS pixels per canvas pixel,
+capped at 170 cells) upscaled with `image-rendering: pixelated`. It draws a
+static faint starfield, the 14 anchors as fixed 2×2 blocks (brightness, never
+size, follows the score), dotted hairlines, one pink marker with a pixel-built
+glow sprite, and past days as small squares joined by a dotted path. Marker and
+line positions are pixel-rounded and update at display rate. There is no idle
+breathing, no timer and no frame loop after `settle()`; the result screen is
+completely static until the user moves or drags the map.
+
+At ≥900 px the result shell is centred inside the screen's 110 px top / 26 px
+bottom padding, so it sits slightly below the viewport centre; the map grows to
+620 px; the copy column is narrower than the map. At ≤600 px the reading order
+is tag → headline → lead → map → description → history, and only the leader's
+10 px map label is shown (the prose names the other stars). Result body copy
+uses `text-wrap: pretty`.
+
+`js/data/history.js` stores one entry per local day under
+`vibefinder:sky:history:v1`, replaces a later run on the same day, and caps the
+list at 90 entries. Every storage access is guarded: a blocked or corrupt store
+behaves like an empty history, with no banner and no throw. A direct
+`#/share/...` load never records a run.
+
+The result map is optional decoration. If `getContext('2d')` returns null, the
+canvas is hidden and the heading, labels, and text remain.
 
 ## Localization
 
@@ -289,13 +371,21 @@ The i18n module:
 - translates text nodes and selected attributes (`aria-label`,
   `aria-description`, `placeholder`, `title`, and `alt`);
 - observes newly inserted or changed DOM nodes with a `MutationObserver`;
-- ignores elements marked with `data-no-i18n`.
+- ignores text and attributes inside `[data-no-i18n]` containers, including
+  `aria-label` mutations made by generated-copy code.
 
 When adding dynamic user-facing text, write the Russian source string into the
 DOM and add its exact key/value to `translationCatalog`. Do not write the
 English translation directly from application code; that breaks switching
 back to Russian. Keep button labels, question text, aria labels, errors, and
 share feedback translated as well.
+
+Generated result copy is the exception: whole sentences are built by
+`describeResult()` for the requested locale, rendered by `formatResult()`, and
+re-rendered on `vibe-language-change`. Those containers are marked
+`data-no-i18n` so the exact-string observer never caches an English sentence as
+a Russian source. Do not add sentence fragments to `translationCatalog`; only
+the 14 atmosphere titles are looked up there for the map labels.
 
 ## Motion, canvas, and audio
 
@@ -307,11 +397,16 @@ The site honors `prefers-reduced-motion` and supports URL overrides:
 - `?motion=on` or `?motion=force`: force motion on and remember that choice.
 
 The small inline script near the top of `index.html` sets this before the
-application starts to avoid an initial animation flash. `reducedMotionPref()`
-in `js/app.js`, `prefersReducedMotion()` in `js/motion.js` and `js/intro.js`,
-and `prefersReduce()` in `js/sky.js` all honor the same override. CSS also
-applies a hard `0.01ms` animation/transition cap for explicit motion-off and
-OS reduced-motion users; canvas loops perform their own runtime checks.
+application starts to avoid an initial animation flash. `?intro=` is also read
+in that inline script, so `?intro=none` never shows the fallback black veil
+before `js/intro.js` loads. `reducedMotionPref()` in `js/app.js`,
+`prefersReducedMotion()` in `js/motion.js`, `js/intro.js` and
+`js/starfield.js` all honor the same override. CSS applies a hard `0.01ms`
+animation/transition cap for explicit motion-off and OS reduced-motion users;
+`html[data-motion="force"]` opts out of that media cap, so `?motion=on` /
+`?motion=force` really runs CSS animations, the typewriter caret and the
+starfield even when the OS asks for reduced motion. The starfield and wipe also
+perform their own runtime checks.
 
 The cinematic intro can be forced with `?intro=full`, `?intro=short`, or
 `?intro=none`. Otherwise it is full on the first visit and short on later home
@@ -319,76 +414,107 @@ visits. It is skipped for share routes and for reduced-motion users unless an
 intro mode is explicitly requested. The visit marker is
 `vibefinder:entrance:v1`.
 
-### Home moon (WebGL)
+### Home starfield
 
-`js/moon3d.js` owns the home screen's background on `#home-cosmos`. The art
-direction is deliberately sparse: **pure black + one moon**, no stars.
+`js/starfield.js` owns both starfield canvases: home and survey. There is no
+WebGL and no moon.
 
-- a real lunar albedo map (`img/moon/moon-map.webp`) wrapped around a sphere,
-  tinted through the Vibe Finder crimson ramp and lit with subtle crater relief;
-- a slow rotation (about one turn every six minutes) so the moon is alive without
-  pulling attention away from the hero;
-- pointer and wheel parallax only; the canvas is opaque black and nothing else
-  is drawn on it;
-- a reduced-motion static frame, capped DPR, and pause on hidden tabs;
-- a `webglcontextlost` fallback to the 2D moon.
+- `#starfield` is a low-resolution canvas: one canvas pixel is 4 CSS pixels,
+  upscaled with `image-rendering: pixelated`. Stars project from a vanishing
+  point, fade in with depth, and leave a `rgba(0,0,0,0.11)` trail.
+- The approved smooth variant is used: cruise speed `0.42`, star count
+  `round(W*H/170)` capped at 280 and halved on phones, ~30% alpha per star
+  (pink ~0.38, about 4% of stars), colours `196,204,222` / `130,160,225` /
+  `240,140,190`, a 1 px head dot, and a pointer-shifted vanishing point (±9%).
+  Any `pointerdown` while home is active boosts to `1.45` for 700 ms and then
+  decays; reduced motion disables the boost.
+- The loop runs at display refresh (a 30 fps cap doubled the trail length and
+  was removed), allocates nothing per frame, and runs only while its screen is
+  active and the tab is visible.
+- `#survey-starfield` mounts the same field behind the questionnaire at 60% of
+  the home star count and a slower `0.16` cruise, with no pointer parallax and
+  no press boost. It is fixed to the viewport, sits under the opaque card, and
+  runs only while `survey` is the active screen; reduced motion draws one
+  static frame and schedules no frames.
+- The title types at 75 ms per character with a blinking block caret only on
+  the first home arrival when the intro is `full`. On a return, and whenever the
+  intro is `short`/`none`, the title is complete and the button is visible at
+  once (≤800 ms). The block stays vertically centred, with a 12 px wordmark,
+  26 px brand-to-title gap and 30 px title-to-button gap.
+- Reduced motion draws one static star frame, the full title, and the button
+  immediately.
+- The whole site has no scanline or grain overlays; every empty region stays
+  pure `#000`.
 
-Wheel dolly is deliberately gentle (`0.00022` per delta unit, about 1.15 world
-units of camera travel at full deflection). Keep it quiet: the moon is the focus.
+### Pixel wipe
 
-If WebGL is unavailable, `js/sky.js` draws the pre-rendered crimson moon disc on
-a black canvas. The 2D layer is also mounted on survey and creation, but shows
-only black there.
-
-### 2D moon fallback
-
-`js/sky.js` keeps the pre-rendered moon disc and pointer/wheel parallax. It:
-
-- caps device pixel ratio at 2;
-- throttles resize work through `requestAnimationFrame`;
-- stops rendering when the document is hidden or the active screen does not
-  need the sky;
-- draws one static frame for reduced-motion users;
-- does not seed stars or particles.
-
-Call `setSkyActive()` when changing screen behavior; do not leave a continuous
-animation running behind the result screen.
+`js/wipe.js` renders a canvas whose grid is derived from the viewport at the
+product's 4 CSS px atom (360×225 cells at 1440×900, 90×200 at 360×800). It is
+used only for **home → survey**, where nothing is shared between the two
+screens. Cells fill along the diagonal in 16 discrete steps, 360 ms in and
+300 ms out (30% shorter under 600 px), so each cell stays square and the whole
+transition is around 660 ms. The overlay is driven by one reusable `ImageData`
+buffer, so it allocates nothing per step. Under reduced motion the swap is
+instant.
 
 ### GSAP-managed motion
 
 `js/motion.js` runs before the intro and exposes a single `motion` state. When
 GSAP is present and motion is allowed, it adds `html.motion-gsap`, sets shared
-GSAP defaults, disables the matching CSS keyframe orchestrations, and leaves
-simple hover/focus transitions, ambient CSS loops, and canvas simulations alone.
+GSAP defaults to a stepped easing, disables the matching CSS keyframe
+orchestrations, and leaves simple hover/focus states alone.
 
 GSAP timelines currently own:
 
-- the cinematic intro layer and veil fade in `js/intro.js`;
-- the home hero entrance in `js/app.js`;
-- the creation constellation form, hold, and dissolve;
-- the result and share reveals, including game/quote start synchronization;
+- the black intro curtain in `js/intro.js`;
+- the creation sky-map formation and the result handoff;
+- the result and share reveals;
 - the survey question leave/enter sequence;
-- the home <-> survey swipe;
-- menu entry polish and match-3 HUD/celebration feedback.
+- menu entry polish.
 
-CSS remains the right layer for hover, focus, press, progress, and ambient
-gradient effects. `js/moon3d.js` owns the home screen's 3D moon and
-pointer/wheel parallax; `js/sky.js` is the 2D moon fallback. The Night Tetris and
-Cosmos match-3 keep their own optimized loops.
+Spatial eases use `steps()`; text fades run linear at display rate. Nothing
+user-facing updates slower than about 30 times per second: the copy reveal
+measured ~38–40 opacity changes/s, the creation canvas ~74 draw calls/s, and the
+wipe ~61 overlay updates/s. The wipe and the starfield are plain rAF loops, not
+GSAP.
+
+CSS remains the right layer for hover, focus and press. `js/sky-map.js` owns
+the result canvas and does not run a frame loop once settled.
 
 If GSAP is unavailable, or motion is reduced, the class is not added and the
-CSS fallback/reduced-motion rules run instead. Do not make markup depend on an
-inline style being present after a timeline is killed; always restore a visible
-final state.
+CSS fallback/reduced-motion rules run instead. The creation sequence then shows
+a complete static map and swaps to a complete result. Do not make markup depend
+on an inline style being present after a timeline is killed; always restore a
+visible final state.
 
 ### Intro and result transition
 
-`js/intro.js` controls the cinematic veil and removes its event listeners and
-timers when finished, skipped, or when the page is hidden. The constellation
-is built by `buildConstellation()` in `js/app.js`; GSAP animates its stars and
-SVG lines, with CSS keyframes as the non-GSAP fallback. `startVibeCreation()`
-sequences the form, hold, dissolve, audio fade, and result reveal. Keep every
-stage cancellable through `cancelVibeCreation()`.
+`js/intro.js` controls the black curtain and removes its event listeners and
+timers when finished, skipped, or when the page is hidden. `startVibeCreation()`
+in `js/app.js` drives the shared sky map: fourteen pixel blocks switch on in a
+deterministic scatter, step to the fixed anchors, pulse, and a pink marker is
+born and travels to the answer's point at display rate (the canvas positions
+are pixel-rounded, not coarse keyframes). The creation and result use the same
+renderer state, and the screen swap is a manual FLIP (measure, retarget,
+invert, tween to zero in 24 steps). The creation screen is hidden in the same
+frame the result map covers it, so no overlay is needed.
+
+Only **home → survey** uses the wipe. **Survey → creation** cross-fades the
+survey card over the sky already forming in place. **Creation → result** is one
+continuous object: the result map (a single element, never re-created) is
+inverted over the creation canvas, the creation screen is hidden in the same
+frame, and the map settles to the result composition with a slight stepped
+scale and vertical shift. **Result → home** and **result → share** cross-fade
+the outgoing screen over the incoming one; they never cover the viewport with
+black. Under reduced motion all of these are instant.
+
+The creation-to-result FLIP uses 24 discrete steps. The map element itself is
+the camera: it scales and translates from the creation canvas to its place in
+the result composition, so the move reads as a settle rather than a zoom in
+place.
+
+Any `pointerdown` or `keydown` during the sequence, or a `visibilitychange`,
+jumps to the end. Keep every stage cancellable through `cancelVibeCreation()`.
 
 Result and share reveals use GSAP's `autoAlpha`, so hidden controls are also
 removed from the tab order until they become visible. A `visibilitychange`
@@ -410,58 +536,16 @@ site:
 
 | Candidate | Decision | Reason |
 | --- | --- | --- |
-| GSAP | **Used** | One cancellable timeline replaces duplicated CSS/JS delay chains for intro, creation, result, share, survey, and swipe. |
+| GSAP | **Used** | One cancellable timeline replaces duplicated CSS/JS delay chains for the intro, creation, result, share, and survey. |
 | Howler.js | **Used** | Web Audio gain fades and unlock handling are more reliable than `HTMLAudioElement.volume`, especially on iOS. |
-| canvas-confetti | **Used** | Small, optional celebration for match-3 combos; gated by reduced motion and viewport size. |
-| Phaser / PixiJS | **Not used** | The games are small grids. A game engine adds hundreds of KB for little benefit and would replace working, optimized canvas loops. |
-| Three.js / tsParticles | **Not used** | The home scene is a small hand-written WebGL moon (`js/moon3d.js`): one sphere, one texture, no star particles. A framework bundle would add hundreds of KB for the same result; `js/sky.js` remains the zero-WebGL fallback. |
+| canvas-confetti | **Kept, not loaded** | The file stays vendored, but the result screen has no mini-games or celebration bursts, so its script tag is gone. |
+| Phaser / PixiJS | **Not used** | The result is a single 2D canvas, not a game. A game engine would add hundreds of KB for no benefit. |
+| Three.js / tsParticles | **Not used** | The home is a 4-px-per-pixel 2D starfield. A 3D engine would add hundreds of KB for less character. |
 | Lenis / ScrollTrigger | **Not used** | The app uses nested per-screen scroll containers and has no scroll-driven animation. Native scrolling is more predictable and keeps touch behavior intact. |
-| Flip | **Not used** | The only screen transition is a two-panel translate; core GSAP is enough. |
+| Flip | **Not used** | The creation-to-result handoff is a small manual FLIP (measure, invert, tween to zero); core GSAP is enough. |
 | i18next | **Not used** | The exact-Russian-string catalog and DOM observer are smaller and already cover dynamic content. |
 
 Vendored license notices live in `js/vendor/LICENSES.md`.
-
-## Mini-games
-
-### Night: Tetris
-
-The Night theme uses a small Tetris implementation inside `js/app.js`:
-
-- 10 columns by 20 rows;
-- seven tetromino shapes;
-- timeout-based gravity (`TETRIS_GRAVITY_MS`) rather than a permanent
-  animation-frame loop;
-- canvas repaint only when the board changes;
-- line clearing, collision checks, game-over, and restart;
-- keyboard controls: `A`/`D` move, `S` drops one row, `W` rotates;
-- touch: horizontal swipes move, a tap rotates, and a downward swipe drops;
-- Night quotes rotate on a timer.
-
-The Night game starts after the result entrance animation. Its delay is shorter
-for reduced-motion users. Do not start gravity while the creation screen is
-still active.
-
-### Cosmos: match-3
-
-The Cosmos theme uses the standalone module `js/games/match3.js`:
-
-- 8×8 board and six minimal glyph tiles;
-- starting board has no matches and at least one available move;
-- swap adjacent tiles with click/tap, swipe, or arrow keys plus Enter/Space;
-- invalid swaps animate back without changing the score;
-- horizontal/vertical runs of three or more clear, fall, and refill;
-- cascades raise a combo multiplier; score and best score are tracked;
-- endless mode with a restart button; the board reshuffles when no moves remain;
-- best score is stored under `vibefinder:match3:best` when storage is available.
-
-`match3Game.stop()` cancels its animation frame, handlers, timers, and transient
-state. `stopVibeGame()` calls it when leaving the result screen or changing
-themes. The Cosmos game and its quotes join the result reveal earlier than the
-Night game (`1700ms`, or `320ms` for reduced motion) so they appear alongside
-the rest of the result content.
-
-`stopVibeGame()` must also clear gravity and quote timers and remove all
-keyboard, touch, and restart handlers for the Night game.
 
 ## Accessibility and responsive behavior
 
@@ -469,14 +553,22 @@ Existing accessibility behavior includes:
 
 - native buttons and links for interactive controls;
 - keyboard focus styles and Escape handling for menus;
-- ARIA labels, `aria-expanded`, `aria-pressed`, and a quiz progress bar;
+- ARIA labels, `aria-expanded`, `aria-pressed`, and a quiz progress bar
+  (visually ten squares, driven by the same `role="progressbar"` values);
 - live regions for inserted answers and share feedback;
-- focusable, labelled Tetris and match-3 canvases;
-- a polite live region for match-3 combo and reshuffle announcements;
+- a labelled result map with a screen-reader description of the named stars;
+  `#vibe-map` is `data-no-i18n`, so its generated `aria-label` follows the
+  active locale;
+- a native history toggle with `aria-pressed`;
 - reduced-motion and forced-colors styles;
 - touch targets and layouts adjusted at mobile breakpoints.
 
-Preserve these behaviors when changing the UI. Do not rely on color alone to
+Preserve these behaviors when changing the UI. The map canvas is decorative
+and `aria-hidden`; the three labels are real DOM text (10 px, and only the
+leader's on phones), and the heading, lead, and hidden summary carry the same
+information. After every answer focus moves to the new question heading, and
+opening the profile or result menu focuses its first item, so keyboard and
+screen-reader users do not drop to `body`. Do not rely on color alone to
 indicate selection, and do not add motion that ignores the reduced-motion
 controls.
 
@@ -503,18 +595,24 @@ Before editing, inspect the relevant HTML, CSS, JS data, and existing
 accessibility/reduced-motion behavior. This is a small hand-built static app,
 not a React application.
 
-- Keep changes focused and consistent with the existing dark, minimal visual
-  identity and crimson accent.
+- Keep changes focused and consistent with the pixel arcade identity: pure
+  black, the eight palette values only, Press Start 2P for headings/labels and
+  the system mono stack for body copy. No gradients except the share-card
+  checkerboard, no rounded corners, no soft shadows, and no scanline/grain
+  overlays.
 - Do not add a framework, build system, CDN script, analytics, backend, or
-  generative-AI feature without explicit approval. The three vendored
-  libraries (GSAP, Howler, canvas-confetti) are the approved runtime set; add
-  another library only when it clearly replaces more code than it costs.
+  generative-AI feature without explicit approval. GSAP and Howler.js are the
+  loaded runtime set; canvas-confetti remains vendored but unused. Add another
+  library only when it clearly replaces more code than it costs.
 - Preserve the adaptive quiz and scoring semantics unless the task explicitly
   asks to change them.
-- Keep `vibeWeights` keys aligned with `vibeThemes` IDs.
+- Keep `vibeWeights` keys aligned with `vibeThemes` IDs and `skyAnchors` IDs.
 - Update exact i18n entries whenever user-visible Russian strings change.
+  Generated sky-map copy stays in `describeResult()` and is rendered into
+  `data-no-i18n` containers.
 - Keep event listeners, timers, audio, and canvas loops scoped to their screen
-  and clean them up when leaving it.
+  and clean them up when leaving it. The result renderer must not keep a frame
+  loop running after it settles.
 - Preserve the `?motion=` overrides, `prefers-reduced-motion`, keyboard
   support, touch support, and share URL behavior.
 - Avoid making atmosphere prompts or descriptions more abstract or
@@ -537,13 +635,15 @@ not a React application.
 
 **Add a new atmosphere**
 
-1. Add its theme object and unique share slug in `js/data/themes.js`.
+1. Add its theme object (`title`, `titleGen`, `description`) and unique share
+   slug in `js/data/themes.js`.
 2. Add weights for it in `js/data/questions.js`.
 3. Add translations for its title/description in `js/i18n/index.js`.
-4. Add its background and result/share palette styles in `css/style.css`.
-5. Implement its mini-game before adding it to `READY_VIBES`; otherwise keep
-   the development notice.
-6. Verify both the direct share route and the normal quiz result.
+4. Add its `#share-screen[data-vibe=…]` tint rules in `css/style.css`; the
+   result screen stays black and has no per-vibe background.
+5. Add its fixed anchor `{ x, y, side }` in `js/data/skyAnchors.js`.
+6. Verify both the direct share route and the normal quiz result, including the
+   leader-only label at 360 px and the no-overlap pass at wider sizes.
 
 **Change a route or share card**
 
@@ -561,30 +661,54 @@ Keep `vibeShareSlugs`, `vibeKeysByShareSlug`, `sharePageUrl()`, and
    reachable if a timeline is cancelled.
 4. Kill timelines and tweens on screen exit; never leave focusable content
    invisible.
-5. Bump the relevant `?v=` strings in `index.html` and module imports.
+5. For the sky map, tween a small proxy object and call `renderer.setVisual()`;
+   do not add a second permanent frame loop.
+6. Bump the relevant `?v=` strings in `index.html` and module imports.
 
 ## Manual smoke-test checklist
 
 1. Serve the site over HTTP and load the home screen with no console errors.
+   Confirm the starfield runs, the title types on the first full-intro arrival,
+   and the button appears at the end. Return home later and confirm the title is
+   complete and the button is visible within 800 ms.
 2. Start the quiz, answer all 10 questions, go back once, change an answer,
-   then complete it.
-3. Confirm progress, result selection, result description, palette, and
-   development notice behave correctly.
-4. Switch to English, navigate through dynamically rendered questions, then
-   switch back to Russian.
+   then complete it. Going back must show the previous answer selected and
+   editable.
+3. Confirm the creation map switches on, the sky stays on screen through the
+   handoff (no black cover), and the result shows the generated headline, lead,
+   description, labels, and history state.
+4. Switch the language from the profile menu on the home screen, then complete
+   the quiz and check the result: the generated sentence and the map's accessible
+   name must follow the locale, as must the headline, lead, and labels. The home
+   title is already complete in the new language. Switch back to Russian on home
+   and confirm a new run produces Russian copy.
 5. Open the result menu, return home, and share the result. Verify that the
-   hash route loads directly and an invalid slug shows the unknown-vibe state.
-6. For Night, verify keyboard controls, touch controls, line clears, game over,
-   restart, quote rotation, and cleanup after leaving the result.
-7. For Cosmos, verify click/tap and swipe swaps, keyboard selection and swaps,
-   invalid-swap rollback, cascades, combo score, restart, best score, no-move
-   reshuffle, quote rotation, and cleanup after leaving the result.
-8. Check `?motion=off`, `?motion=on`, `?intro=full`, `?intro=short`, and
-   `?intro=none`.
-9. Check a narrow mobile viewport, keyboard focus visibility, and the
-   prefers-reduced-motion setting.
-10. Confirm the development notice is hidden for Night and Cosmos and still
-    shown for the other atmospheres.
-11. Temporarily block `js/vendor/gsap.min.js` and confirm the CSS fallback remains
-    usable (intro hidden, result/share content visible, no stuck invisible
-    controls). Confirm Howler/confetti failures do not break the game.
+   hash route loads directly (no marker, no history write), the share map lights
+   only the leader star, the share card has the wordmark and the return control,
+   and an invalid slug shows the unknown-vibe state.
+6. Toggle «Прошлые дни · N» and confirm the dotted history layer appears and
+   disappears. On a fresh store confirm the history strip and toggle are absent
+   entirely (no empty-state text).
+7. Drag the result map, release it, and confirm the layers return without a
+   stuck offset. Check pointer parallax on a fine pointer and none on touch.
+8. Check `?motion=off`, `?motion=on`, `?motion=force`, `?intro=full`,
+   `?intro=short`, and `?intro=none`. `?motion=off` must show a complete static
+   home and result with no wipe and no typewriter. `?motion=force` must still
+   run CSS animations, the caret and the starfield even when the OS asks for
+   reduced motion.
+9. Check 360, 768, and 1440 px widths for clipping, label overlap, and a
+   horizontal scrollbar. At 360 the result order is tag → headline → lead → map
+   → description → history, and only the leader map label is shown. The survey
+   panel top must vary by no more than 4 px across the ten questions. Wipe cells
+   must stay 4×4 at every width. Confirm there are no scanline/grain overlays and
+   an empty region samples `#000`. Check keyboard focus visibility, the heading
+   focus after each answer, the first-item focus when a menu opens, and
+   `prefers-reduced-motion`.
+10. Temporarily block `js/vendor/gsap.min.js` and confirm the static creation
+    and result remain usable (no invisible controls). Confirm Howler failures do
+    not break the result.
+11. Let the result settle, then check that no animation frame or timer keeps
+    running (DevTools Performance: the page should go idle).
+12. During the reveal, count updates: the result copy should update ≥30 times/s,
+    the creation canvas ≥30 times/s, and the wipe should keep 16 steps over about
+    360 ms in and 300 ms out.

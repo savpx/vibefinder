@@ -1,6 +1,6 @@
 
 import { questions } from './questions.js?v=43';
-import { vibeThemes } from './themes.js?v=44';
+import { vibeThemes } from './themes.js?v=47';
 
 const VIBE_IDS = Object.keys(vibeThemes);
 

@@ -84,31 +84,19 @@ const translationCatalog = {
   "Открыть меню": "Open menu",
   "Вернуться": "Return",
   "Поделиться моим вайбом": "Share my vibe",
-  "Эта атмосфера находится в разработке": "This atmosphere is currently under development",
 
   "МОЙ ВАЙБ СЕГОДНЯ": "MY VIBE TODAY",
+  "На главную": "Home",
   "Узнай, какой вайб у тебя сегодня!": "Discover your vibe today!",
   "Поделиться": "Share",
   "Скопировано!": "Copied!",
   "Не удалось поделиться. Попробуй ещё раз.": "Unable to share right now. Please try again.",
   "Неизвестный вайб": "Unknown vibe",
   "ТВОЙ ВАЙБ": "YOUR VIBE",
-  "Тетрис": "Tetris",
-  "Три в ряд": "Match three",
-  "ОЧКИ": "SCORE",
-  "РЕКОРД": "BEST",
-  "Меняй местами соседние огни и собирай линии из трёх и больше. С клавиатуры — стрелки и Enter.": "Swap adjacent lights and line up three or more. On a keyboard, use the arrow keys and Enter.",
-  "Поле перемешано": "The board has been reshuffled",
-  "Комбо!": "Combo!",
-  "Заново": "Play again",
 
   "Затерянный в космосе": "Lost in Space",
   "Плавное тёмно-фиолетовое пространство, мягкие звёзды и медитативная глубина. Здесь можно замедлиться и собраться с мыслями.": "A deep, dusky space with gentle stars and room to slow down and gather your thoughts.",
   "Пространство тишины, мягкого свечения и вдохновляющего покоя.": "A space of quiet, soft glow, and inspiring calm.",
-  "Тишина здесь глубже, чем расстояние между звёздами.": "The silence here runs deeper than the distance between stars.",
-  "Каждый огонь в темноте — чья-то далёкая история.": "Every light in the dark is someone's distant story.",
-  "В космосе нет верха и низа — только направление мысли.": "In space there is no up or down — only the direction of a thought.",
-  "Собери созвездие из осколков света.": "Gather a constellation from fragments of light.",
   "Заряженный": "Charged Up",
   "Тёплые жёлтые лучи, бодрящее сияние и очень приятная энергия. Это вайб для подъёма, мотивации и лёгкого драйва.": "Warm rays, uplifting light, and an easy boost of energy for a brighter, more motivated moment.",
   "Неоновый": "Neon",
@@ -117,10 +105,6 @@ const translationCatalog = {
   "Тёплый зелёный воздух, мягкий свет и спокойные ритмы природы. Здесь можно переключиться на уют, тишину и восстановление.": "Soft light, fresh green air, and nature’s quiet rhythm — a gentle place to pause and recharge.",
   "Ночной": "Night",
   "Тихий город, свет в окнах и неоновые вывески. Иди в собственном ритме и замечай маленькие огни вокруг.": "A quiet city, glowing windows, and neon signs. Explore at your own pace and notice the little lights around you.",
-  "Тихий город засыпает, оставляя тебя наедине с мыслями.": "The quiet city falls asleep, leaving you alone with your thoughts.",
-  "Свет неоновых вывесок отражается в каплях на стекле.": "The light of neon signs reflects in the drops on the glass.",
-  "В собственном ритме замечай маленькие огни вокруг.": "In your own rhythm, notice the small lights around you.",
-  "Ночь смывает дневной шум, открывая бесконечность звезд.": "Night washes away the day's noise, revealing the infinity of stars.",
   "Меланхоличный": "Melancholic",
   "Спокойные капли на стекле, тихие мысли и простор для чувств без спешки и оценок.": "Raindrops on glass, quiet thoughts, and space to feel without rushing or judging yourself.",
   "Дзен": "Zen",
@@ -132,11 +116,11 @@ const translationCatalog = {
   "Загадочный": "Mysterious",
   "Полутени, загадки и любопытство, которое ведёт к ответам шаг за шагом.": "Soft shadows, small mysteries, and curiosity that reveals the way one step at a time.",
   "Вдохновленный": "Inspired",
-  "Цвета, формы и идеи встречаются в маленьких деталях — собери пейзаж под своё настроение.": "Colors, shapes, and ideas meet in the details. Paint a landscape that matches your mood.",
+  "Идеи приходят из мелочей — обрывок разговора, цвет на стене, чужая музыка. В этом настроении хочется что-то сделать своими руками.": "Ideas come from small things — a snatch of conversation, a colour on the wall, someone else's music. This mood makes you want to make something with your hands.",
   "Природный": "Natural",
   "Зелёные тропы, движение листьев и живая тишина, в которой легко восстановиться.": "Green paths, drifting leaves, and a living quiet that makes it easy to recharge.",
   "Ностальгический": "Nostalgic",
-  "Пиксельные огни, аркадные цвета и короткое путешествие в знакомый игровой ритм.": "Pixel lights, arcade colors, and a quick trip into a familiar game rhythm.",
+  "Пиксельные огни, старая заставка и чувство, что этот вечер уже был однажды. Тёплая ностальгия без спешки.": "Pixel lights, an old screensaver, and the feeling that this evening has already happened once. Warm nostalgia, no rush.",
   "Ламповый": "Cozy Vibes",
   "Тёплый свет, мягкие вещи и пространство, которое можно обустроить именно под себя.": "Warm light, soft textures, and a space you can make your own.",
 };
@@ -174,6 +158,20 @@ function storeLanguage(language) {
 export function translateText(source) {
   const text = String(source);
   if (currentLanguage === 'ru') return text;
+  const key = text.trim();
+  const exact = translationCatalog[key];
+  if (exact === undefined) return text;
+  return preserveWhitespace(text, exact);
+}
+
+/*
+ * Explicit-locale lookup for generated copy. The sky map builds whole
+ * sentences for both locales itself; it only needs the catalog for the 14
+ * atmosphere titles, which are exact, whole strings.
+ */
+export function translateFor(language, source) {
+  const text = String(source);
+  if (language !== 'en') return text;
   const key = text.trim();
   const exact = translationCatalog[key];
   if (exact === undefined) return text;
@@ -311,7 +309,9 @@ export function initI18n(defaultLanguage = 'ru') {
         return;
       }
       if (record.type === 'attributes') {
-        localizeAttribute(record.target, record.attributeName);
+        if (!isExcluded(record.target)) {
+          localizeAttribute(record.target, record.attributeName);
+        }
         return;
       }
       record.addedNodes.forEach((node) => translateTree(node));

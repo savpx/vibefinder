@@ -42,23 +42,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-## canvas-confetti 1.9.4
+## Press Start 2P (font)
 
-- File: `confetti.browser.min.js`
-- Source: https://github.com/catdad/canvas-confetti
-- License: ISC
-- Copyright: 2018 Kiril Vatev
-
-```text
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
-AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
-LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
-OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
-PERFORMANCE OF THIS SOFTWARE.
-```
+- Files: `fonts/pressstart2p/ps2p-1.woff2` … `ps2p-5.woff2`
+- Source: https://fonts.google.com/specimen/Press+Start+2P
+- License: SIL Open Font License 1.1
+- Copyright: 2012 The Press Start 2P Project Authors
+  (https://github.com/codeman38/PressStart2P)
+- License text: `fonts/pressstart2p/OFL.txt`
