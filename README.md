@@ -10,14 +10,14 @@ answer lands on a sky map of the 14 atmospheres. The result can be shared as a
 theme-specific link.
 
 The project is built with native HTML, CSS, and JavaScript modules. It has no
-frontend framework, package manager, or build step. A small set of runtime
-libraries is vendored locally under `js/vendor/`:
+frontend framework, package manager, or build step. Only GSAP is vendored
+locally under `js/vendor/`:
 
 - **GSAP 3** — timeline orchestration for the intro, creation-to-result handoff,
-  result reveal, share, and survey;
-- **Howler.js** — audio playback and Web Audio gain fades;
-- **canvas-confetti** — removed with the mini-games; it is no longer part of the
-  vendor set.
+  result reveal, share, and survey.
+
+Interface sounds are generated live with the Web Audio API in `js/sfx.js`;
+there are no audio files and no audio library.
 
 The home screen is a low-resolution 2D starfield canvas. There is no WebGL
 requirement and no moon: the old moon modules and textures are gone.
@@ -80,7 +80,8 @@ development” results.
 index.html                  Static markup for every screen and shared menu
 css/style.css               Design tokens, responsive layout, themes, effects
 js/app.js                   Screens, quiz flow, scoring integration, sky map
-                            handoff, result interaction, sharing, and audio
+                            handoff, result interaction, sharing, sound cues
+js/sfx.js                   Web Audio interface blips (no files, no library)
 js/motion.js                GSAP feature detection, reduced-motion policy,
                             timeline helpers
 js/sky-map.js               Sky map geometry, generated result copy, pixel
@@ -94,11 +95,9 @@ js/data/scoring.js          Score calculation, ranking, adaptive next question
 js/data/themes.js           Atmosphere metadata and share-slug mapping
 js/data/skyAnchors.js       Fixed 14-star anchor table for the sky map
 js/data/history.js          One-point-per-day result history and storage guard
-js/vendor/                  Locally vendored GSAP and Howler plus their
-                            license notices
+js/vendor/                  Locally vendored GSAP plus its license notice
 img/                        Favicons and touch icon
 fonts/pressstart2p/         Local Press Start 2P WOFF2 subsets and OFL licence
-audio/ui/                   Button and result-transition sounds
 vercel.json                 Static deployment headers and cache policy
 ```
 
@@ -161,8 +160,7 @@ The `state` object in `js/app.js` stores:
 
 `surveyLocked` prevents double submissions while an answer transition is in
 progress. Creation timelines, result timelines, the sky-map renderers, pointer
-parallax, drag state, and audio are explicitly cleaned up when leaving their
-screens.
+parallax, and drag state are explicitly cleaned up when leaving their screens.
 
 ### Main flow functions
 
@@ -522,12 +520,22 @@ handler completes an in-flight reveal when the tab returns.
 
 ### Audio
 
-Audio files live under `audio/ui/` and are played through Howler.js. The click
-sound is preloaded; the larger transition sound is loaded on the first user
-gesture with `primeAudioUnlock()`. Howler's Web Audio gain fades are used for
-the creation transition, which also works on iOS where media-element `volume`
-is limited. Playback failures are non-fatal; the app remains usable without
-audio.
+Interface sounds are synthesized by `js/sfx.js` with the Web Audio API; there
+are no audio files. The context is created lazily on the first `pointerdown` or
+`keydown` and resumed if suspended, so iOS can start it. Every blip is an
+oscillator with a 5 ms attack and a 60–150 ms decay into a master gain (`0.12`)
+and a 3500 Hz lowpass — never a hard cut. Repeats of the same sound within
+30 ms are skipped, and the module never schedules more than three concurrent
+voices. The presets are plain data at the top of the module: `click`
+900→700 Hz, `select` 500→900 Hz, `back` 700→400 Hz, a three-note `result`
+arpeggio (440→660→880 Hz), and an `error` 200→120 Hz fallback. Buttons play
+`click`, options play `select`, the back button plays `back`, and the creation
+sequence starts `result`.
+
+Sound is independent of motion: `?motion=off` and reduced motion still play the
+blips, because that preference is about movement, not sound. A missing, blocked,
+or throwing `AudioContext` makes the site silent without logging errors or
+affecting any screen.
 
 ### Library choices
 
@@ -537,8 +545,7 @@ site:
 | Candidate | Decision | Reason |
 | --- | --- | --- |
 | GSAP | **Used** | One cancellable timeline replaces duplicated CSS/JS delay chains for the intro, creation, result, share, and survey. |
-| Howler.js | **Used** | Web Audio gain fades and unlock handling are more reliable than `HTMLAudioElement.volume`, especially on iOS. |
-| canvas-confetti | **Kept, not loaded** | The file stays vendored, but the result screen has no mini-games or celebration bursts, so its script tag is gone. |
+| canvas-confetti | **Not used** | The result screen has no mini-games or celebration bursts, and the file was removed with the other unused vendor code. |
 | Phaser / PixiJS | **Not used** | The result is a single 2D canvas, not a game. A game engine would add hundreds of KB for no benefit. |
 | Three.js / tsParticles | **Not used** | The home is a 4-px-per-pixel 2D starfield. A 3D engine would add hundreds of KB for less character. |
 | Lenis / ScrollTrigger | **Not used** | The app uses nested per-screen scroll containers and has no scroll-driven animation. Native scrolling is more predictable and keeps touch behavior intact. |
@@ -579,11 +586,11 @@ The app is deployed as static files from the repository root using Vercel.
 
 - HTML is revalidated rather than cached indefinitely.
 - CSS and JS use short-lived caching with revalidation.
-- Fonts and audio use long-lived immutable caching.
+- Fonts use long-lived immutable caching.
 - Images use short-lived caching with stale-while-revalidate.
 
 The source currently uses manual `?v=...` cache-busting query strings in
-`index.html`, vendor script tags, module imports, audio URLs, fonts, and images.
+`index.html`, vendor script tags, module imports, fonts, and images.
 When editing an asset, vendor file, or module import, review and increment the
 relevant version string. Do not remove this scheme unless deployment caching is
 changed and verified. Vendored libraries are listed with their licenses in
@@ -601,17 +608,17 @@ not a React application.
   checkerboard, no rounded corners, no soft shadows, and no scanline/grain
   overlays.
 - Do not add a framework, build system, CDN script, analytics, backend, or
-  generative-AI feature without explicit approval. GSAP and Howler.js are the
-  loaded runtime set; canvas-confetti remains vendored but unused. Add another
-  library only when it clearly replaces more code than it costs.
+  generative-AI feature without explicit approval. GSAP is the only loaded
+  runtime library; there is no audio library. Add another library only when it
+  clearly replaces more code than it costs.
 - Preserve the adaptive quiz and scoring semantics unless the task explicitly
   asks to change them.
 - Keep `vibeWeights` keys aligned with `vibeThemes` IDs and `skyAnchors` IDs.
 - Update exact i18n entries whenever user-visible Russian strings change.
   Generated sky-map copy stays in `describeResult()` and is rendered into
   `data-no-i18n` containers.
-- Keep event listeners, timers, audio, and canvas loops scoped to their screen
-  and clean them up when leaving it. The result renderer must not keep a frame
+- Keep event listeners, timers, and canvas loops scoped to their screen and
+  clean them up when leaving it. The result renderer must not keep a frame
   loop running after it settles.
 - Preserve the `?motion=` overrides, `prefers-reduced-motion`, keyboard
   support, touch support, and share URL behavior.
@@ -705,10 +712,15 @@ Keep `vibeShareSlugs`, `vibeKeysByShareSlug`, `sharePageUrl()`, and
    focus after each answer, the first-item focus when a menu opens, and
    `prefers-reduced-motion`.
 10. Temporarily block `js/vendor/gsap.min.js` and confirm the static creation
-    and result remain usable (no invisible controls). Confirm Howler failures do
-    not break the result.
+    and result remain usable (no invisible controls). Temporarily remove or
+    throw from `window.AudioContext` and confirm the interface stays silent and
+    usable.
 11. Let the result settle, then check that no animation frame or timer keeps
     running (DevTools Performance: the page should go idle).
 12. During the reveal, count updates: the result copy should update ≥30 times/s,
     the creation canvas ≥30 times/s, and the wipe should keep 16 steps over about
     360 ms in and 300 ms out.
+13. Click an answer, a button, and the back arrow: each plays one quiet
+    synthesized blip, and finishing the quiz plays the `result` arpeggio. The
+    network panel shows no `/audio/` or `howler.min.js` request, and the first
+    gesture creates exactly one `AudioContext`.

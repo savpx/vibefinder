@@ -17,6 +17,7 @@ import { read as readSkyHistory, recordDaily as recordSkyDay, localDateKey } fro
 import { SKY_ANCHORS } from './data/skyAnchors.js?v=1';
 import { initStarfield, burstHome } from './starfield.js?v=6';
 import { initWipe, wipeIn, wipeOut, wipeCancel } from './wipe.js?v=2';
+import { sfx } from './sfx.js?v=1';
 
 const motionState = initMotion();
 initCinematicIntro();
@@ -92,30 +93,6 @@ const state = {
   shareVibeKey: null,
 };
 
-const UI_CLICK_VOLUME = 0.09;
-const TRANSITION_VOLUME = 0.11;
-
-const AUDIO_VERSION = 37;
-const UI_CLICK_SRC = 'audio/ui/ui-click.mp3';
-const TRANSITION_SRC = 'audio/ui/transition.mp3';
-const canUseHowler = typeof window.Howl === 'function';
-const uiButtonAudio = canUseHowler
-  ? new window.Howl({
-    src: [`${UI_CLICK_SRC}?v=${AUDIO_VERSION}`],
-    preload: true,
-    volume: UI_CLICK_VOLUME,
-    pool: 4,
-  })
-  : null;
-const transitionAudio = canUseHowler
-  ? new window.Howl({
-    src: [`${TRANSITION_SRC}?v=${AUDIO_VERSION}`],
-    preload: false,
-    volume: TRANSITION_VOLUME,
-    pool: 1,
-  })
-  : null;
-
 const CREATION_REDUCED_HOLD_MS = 700;
 const CREATION_FALLBACK_HOLD_MS = 900;
 
@@ -127,12 +104,6 @@ let sequenceSkipCleanup = null;
 let creationRenderer = null;
 let resultRenderer = null;
 
-function stopTransitionAudio() {
-  if (!transitionAudio) return;
-  transitionAudio.stop();
-  transitionAudio.volume(TRANSITION_VOLUME);
-}
-
 document.addEventListener('click', (event) => {
   if (!(event.target instanceof Element)) return;
   const clickedButton = event.target.closest('button');
@@ -142,7 +113,9 @@ document.addEventListener('click', (event) => {
     clickedButton.getAttribute('aria-disabled') === 'true'
   ) return;
 
-  uiButtonAudio?.play();
+  if (clickedButton.id === 'survey-back-btn') sfx.play('back');
+  else if (clickedButton.classList.contains('option-btn')) sfx.play('select');
+  else sfx.play('click');
 }, true);
 
 const FLOW_MS = 280;
@@ -516,7 +489,6 @@ function cancelVibeCreation() {
   if (creationCaption) creationCaption.style.removeProperty('opacity');
   if (creationRenderer) creationRenderer.stop();
   if (resultRenderer) resultRenderer.stop();
-  stopTransitionAudio();
 }
 
 function initSkyMaps() {
@@ -580,12 +552,7 @@ function startVibeCreation(vibeKey) {
     showScreen('creation');
     if (creationCaption) creationCaption.style.opacity = motionState.enabled ? '0' : '1';
 
-    if (transitionAudio) {
-      transitionAudio.stop();
-      transitionAudio.volume(0);
-      transitionAudio.play();
-      transitionAudio.fade(0, TRANSITION_VOLUME, 100);
-    }
+    sfx.play('result');
 
     if (motionState.enabled) {
       playCreationTimeline(sequence, vibeKey);
@@ -646,10 +613,6 @@ function playCreationTimeline(sequence, vibeKey) {
       .to(creationCaption, { opacity: 0, duration: 0.3, ease: 'none' }, 3.55);
   }
 
-  timeline.call(() => {
-    if (transitionAudio) transitionAudio.fade(TRANSITION_VOLUME, 0, 350);
-  }, null, 3.55);
-
   creationTimeline = timeline;
   bindSequenceSkip();
 }
@@ -671,7 +634,6 @@ function handoffToResult(sequence, vibeKey, instant) {
       screens.vibe.style.removeProperty('transition');
     }
     if (screens.creation) screens.creation.classList.add('is-handoff-out');
-    stopTransitionAudio();
     if (resultRenderer) resultRenderer.resize();
   };
 
@@ -1550,21 +1512,3 @@ try {
   }
 } catch (error) {
 }
-
-let audioPrimed = false;
-
-function primeAudioUnlock() {
-  if (audioPrimed) return;
-  audioPrimed = true;
-  if (transitionAudio && transitionAudio.state() === 'unloaded') {
-    transitionAudio.load();
-  }
-  const context = window.Howler && window.Howler.ctx;
-  if (context && context.state === 'suspended') {
-    context.resume().catch(() => {});
-  }
-}
-
-document.addEventListener('pointerdown', primeAudioUnlock, { once: true });
-document.addEventListener('keydown', primeAudioUnlock, { once: true });
-document.addEventListener('touchstart', primeAudioUnlock, { once: true, passive: true });
