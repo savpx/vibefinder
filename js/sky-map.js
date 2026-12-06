@@ -1,6 +1,6 @@
 import { SKY_ANCHORS, SKY_ANCHOR_IDS, SKY_CENTROID } from './data/skyAnchors.js?v=1';
 import { vibeThemes } from './data/themes.js?v=47';
-import { translateFor } from './i18n/index.js?v=57';
+import { translateFor } from './i18n/index.js?v=58';
 
 /*
  * Result sky map.
@@ -329,9 +329,6 @@ function defaultVisual(mode) {
     cameraY: 0,
     parallaxX: 0,
     parallaxY: 0,
-    dragX: 0,
-    dragY: 0,
-    dragHeld: false,
     historyVisible: true,
   };
 }
@@ -425,11 +422,11 @@ export function createSkyRenderer() {
     ctx.globalAlpha = 1;
   }
 
-  function drawMarker(context, x, y, born, visual) {
+  function drawMarker(context, x, y, born) {
     if (born <= 0) return;
     const radius = state.glowRadius;
     if (state.glow && radius) {
-      context.globalAlpha = Math.min(1, 0.55 * born * (visual.dragHeld ? 1.2 : 1));
+      context.globalAlpha = Math.min(1, 0.55 * born);
       context.drawImage(state.glow, x - radius, y - radius);
     }
     context.globalAlpha = born;
@@ -456,10 +453,10 @@ export function createSkyRenderer() {
     const data = state.data;
     const creation = visual.mode === 'creation';
     const scale = size / REFERENCE;
-    const skyX = Math.round((visual.parallaxX * 12 + visual.dragX * 24) * scale);
-    const skyY = Math.round((visual.parallaxY * 12 + visual.dragY * 24) * scale);
-    const markerX = Math.round((visual.parallaxX * 5 - visual.dragX * 9.6) * scale);
-    const markerY = Math.round((visual.parallaxY * 5 - visual.dragY * 9.6) * scale);
+    const skyX = Math.round(visual.parallaxX * 12 * scale);
+    const skyY = Math.round(visual.parallaxY * 12 * scale);
+    const markerX = Math.round(visual.parallaxX * 5 * scale);
+    const markerY = Math.round(visual.parallaxY * 5 * scale);
 
     const toX = (value) => Math.round(value * size);
     const toY = (value) => Math.round((1 - value) * size);
@@ -566,11 +563,10 @@ export function createSkyRenderer() {
           Math.round(lerp(startX, markerPointX, tx)),
           Math.round(lerp(startY, markerPointY, ty)),
           born,
-          visual,
         );
       }
     } else {
-      drawMarker(ctx, markerPointX, markerPointY, 1, visual);
+      drawMarker(ctx, markerPointX, markerPointY, 1);
     }
 
     ctx.restore();
@@ -624,9 +620,6 @@ export function createSkyRenderer() {
       cameraY: 0,
       parallaxX: 0,
       parallaxY: 0,
-      dragX: 0,
-      dragY: 0,
-      dragHeld: false,
     };
     draw();
   }

@@ -51,9 +51,9 @@
     <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png?v=5" />
     <link rel="icon" type="image/png" sizes="16x16" href="img/favicon-16.png?v=5" />
     <link rel="apple-touch-icon" sizes="180x180" href="img/apple-touch-icon.png?v=5" />
-    <link rel="stylesheet" href="css/style.css?v=122" />
+    <link rel="stylesheet" href="css/style.css?v=123" />
     <link rel="preload" as="script" href="js/vendor/gsap.min.js?v=1" />
-    <link rel="modulepreload" href="js/app.js?v=95" />
+    <link rel="modulepreload" href="js/app.js?v=96" />
   </head>
   <body>
     <div class="page-shell">
@@ -90,6 +90,9 @@
                 </svg>
                 <span class="profile-menu__label">Discord</span>
               </a>
+              <button id="profile-sound" class="profile-menu__item" type="button" aria-pressed="true">
+                Звук: включён
+              </button>
               <div class="profile-menu__item profile-menu__item--language">
                 <button
                   id="language-toggle"
@@ -254,13 +257,25 @@
         <div id="vibe-menu" class="vibe-menu" role="menu" hidden>
           <button id="vibe-return-action" type="button" role="menuitem">Вернуться</button>
           <button id="vibe-share-action" type="button" role="menuitem">Поделиться моим вайбом</button>
+          <button id="vibe-sound-action" type="button" role="menuitemcheckbox" aria-checked="true">
+            Звук: включён
+          </button>
+          <div class="vibe-menu__group" role="group" aria-label="Язык">
+            <button type="button" role="menuitemradio" data-language="en" aria-checked="false" data-no-i18n>
+              English
+            </button>
+            <button type="button" role="menuitemradio" data-language="ru" aria-checked="true" data-no-i18n>
+              Русский
+            </button>
+          </div>
         </div>
+        <p id="vibe-share-feedback" class="vibe-share-feedback" role="status" aria-live="polite"></p>
       </div>
     </div>
 
     <div id="cinematic-intro" class="cinematic-intro" aria-hidden="true"></div>
 
     <script defer src="js/vendor/gsap.min.js?v=1"></script>
-    <script type="module" src="js/app.js?v=95"></script>
+    <script type="module" src="js/app.js?v=96"></script>
   </body>
 </html>

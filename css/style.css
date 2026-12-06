@@ -804,7 +804,6 @@ a {
   position: relative;
   width: min(100%, 460px);
   aspect-ratio: 1 / 1;
-  touch-action: none;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
@@ -1108,6 +1107,45 @@ a {
 .vibe-menu button:focus-visible {
   background: var(--ink);
   color: #000000;
+}
+
+.vibe-menu__group {
+  display: grid;
+  gap: 2px;
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: 2px solid var(--line);
+}
+
+.vibe-menu__group button[aria-checked="true"] {
+  color: var(--pink);
+}
+
+.vibe-menu__group button[aria-checked="true"]:hover,
+.vibe-menu__group button[aria-checked="true"]:focus-visible {
+  background: var(--ink);
+  color: #000000;
+}
+
+.vibe-share-feedback {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(280px, calc(100vw - 32px));
+  min-height: 44px;
+  padding: 10px 12px;
+  font-family: var(--px);
+  font-size: 10px;
+  line-height: 1.6;
+  color: var(--ink);
+  background: #000000;
+  border: 2px solid var(--line);
+  box-shadow: 7px 7px 0 var(--line);
+  pointer-events: none;
+}
+
+.vibe-share-feedback:empty {
+  display: none;
 }
 
 @keyframes menu-in {

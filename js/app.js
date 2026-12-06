@@ -2,7 +2,7 @@
 import { questions } from './data/questions.js?v=43';
 import { vibeThemes, vibeShareSlugs, vibeKeysByShareSlug } from './data/themes.js?v=47';
 import { rankVibes, selectNextQuestion, questionIndexById } from './data/scoring.js?v=48';
-import { initI18n, translateText, translateFor, closeLanguageOptions } from './i18n/index.js?v=57';
+import { initI18n, translateText, translateFor, closeLanguageOptions, setLanguage } from './i18n/index.js?v=58';
 import { initCinematicIntro } from './intro.js?v=46';
 import { initMotion, stopMotionTimeline } from './motion.js?v=3';
 import {
@@ -12,12 +12,13 @@ import {
   createSkyRenderer,
   drawShareMap,
   skyCalibration,
-} from './sky-map.js?v=9';
+} from './sky-map.js?v=10';
 import { read as readSkyHistory, recordDaily as recordSkyDay, localDateKey } from './data/history.js?v=3';
+import { saveResult, readResult } from './data/result.js?v=1';
 import { SKY_ANCHORS } from './data/skyAnchors.js?v=1';
 import { initStarfield, burstHome } from './starfield.js?v=6';
 import { initWipe, wipeIn, wipeOut, wipeCancel } from './wipe.js?v=2';
-import { sfx } from './sfx.js?v=1';
+import { sfx } from './sfx.js?v=2';
 
 const motionState = initMotion();
 initCinematicIntro();
@@ -37,6 +38,9 @@ const vibeMenuToggle = document.getElementById('vibe-menu-toggle');
 const vibeMenu = document.getElementById('vibe-menu');
 const vibeReturnAction = document.getElementById('vibe-return-action');
 const vibeShareAction = document.getElementById('vibe-share-action');
+const vibeSoundAction = document.getElementById('vibe-sound-action');
+const vibeShareFeedback = document.getElementById('vibe-share-feedback');
+const profileSound = document.getElementById('profile-sound');
 const shareVibeName = document.getElementById('share-vibe-name');
 const shareMap = document.getElementById('share-map');
 const shareButton = document.getElementById('share-button');
@@ -90,6 +94,7 @@ const state = {
   skyHistory: [],
   historyVisible: true,
   shareFeedbackTimer: null,
+  vibeFeedbackTimer: null,
   shareVibeKey: null,
 };
 
@@ -299,7 +304,10 @@ function showScreen(name) {
   document.documentElement.classList.toggle('home-locked', name === 'home');
   window.dispatchEvent(new CustomEvent('vibefinder:screen', { detail: { screen: name } }));
   if (name !== 'share') stopShareReveal();
-  if (name !== 'vibe') closeVibeMenu();
+  if (name !== 'vibe') {
+    closeVibeMenu();
+    clearVibeShareFeedback();
+  }
   closeProfileMenu();
   if (name !== 'vibe' && name !== 'creation') cancelVibeCreation();
   if (name !== 'creation' && creationRenderer) creationRenderer.stop();
@@ -355,6 +363,49 @@ function setShareFeedback(message) {
   }, 2400);
 }
 
+function clearVibeShareFeedback() {
+  if (state.vibeFeedbackTimer !== null) {
+    window.clearTimeout(state.vibeFeedbackTimer);
+    state.vibeFeedbackTimer = null;
+  }
+  if (vibeShareFeedback) vibeShareFeedback.textContent = '';
+}
+
+function setVibeShareFeedback(message) {
+  if (!vibeShareFeedback) return;
+  if (state.vibeFeedbackTimer !== null) {
+    window.clearTimeout(state.vibeFeedbackTimer);
+  }
+  vibeShareFeedback.textContent = message;
+  state.vibeFeedbackTimer = window.setTimeout(() => {
+    vibeShareFeedback.textContent = '';
+    state.vibeFeedbackTimer = null;
+  }, 2400);
+}
+
+function soundLabel(enabled) {
+  return enabled ? 'Звук: включён' : 'Звук: выключен';
+}
+
+function updateSoundControls() {
+  const enabled = sfx.isEnabled();
+  [vibeSoundAction, profileSound].forEach((button) => {
+    if (!button) return;
+    button.textContent = soundLabel(enabled);
+    if (button.getAttribute('role') === 'menuitemcheckbox') {
+      button.setAttribute('aria-checked', String(enabled));
+    } else {
+      button.setAttribute('aria-pressed', String(enabled));
+    }
+  });
+}
+
+function toggleSound() {
+  const enabled = sfx.setEnabled(!sfx.isEnabled());
+  updateSoundControls();
+  if (enabled) sfx.play('click');
+}
+
 function renderSharePage(vibeKey, animate = false) {
   const config = vibeThemes[vibeKey];
   state.shareVibeKey = config ? vibeKey : null;
@@ -380,6 +431,70 @@ function renderSharePage(vibeKey, animate = false) {
   else showScreen('share');
 }
 
+function replaceHash(hash) {
+  const base = `${window.location.pathname}${window.location.search}`;
+  try {
+    window.history.replaceState(null, '', hash ? `${base}#${hash}` : base);
+  } catch (error) {
+    /* A read-only location is not fatal; the screen still switches. */
+  }
+}
+
+function setResultRoute() {
+  replaceHash('/vibe');
+}
+
+function loadSkyHistory() {
+  try {
+    const today = localDateKey();
+    state.skyHistory = readSkyHistory().filter((entry) => entry.date < today);
+  } catch (error) {
+    state.skyHistory = [];
+  }
+}
+
+function applyStoredResult(record) {
+  state.answers = { ...record.answers };
+  state.activeVibe = record.vibe;
+  state.activeRanked = record.ranked;
+  state.activePoint = { ...record.point };
+  state.activeTop = record.top;
+  state.historyVisible = true;
+  loadSkyHistory();
+}
+
+function restoreStoredResult(record, animate) {
+  cancelVibeCreation();
+  applyStoredResult(record);
+  const swap = () => {
+    renderVibe(record.vibe);
+    showScreen('vibe');
+    settleVibeResult();
+  };
+  if (animate) flowTo('vibe', swap);
+  else swap();
+}
+
+function showHomeRoute(animate) {
+  if (animate) flowTo('home', () => showScreen('home'));
+  else showScreen('home');
+}
+
+function showResultRoute(animate) {
+  if (screens.vibe && screens.vibe.classList.contains('active') && state.activeRanked) {
+    return;
+  }
+
+  const stored = readResult();
+  if (stored) {
+    restoreStoredResult(stored, animate);
+    return;
+  }
+
+  replaceHash('');
+  showHomeRoute(animate);
+}
+
 function handleHashRoute(animate = false) {
   const match = window.location.hash.match(/^#\/share\/([a-z0-9-]+)\/?$/i);
   if (match) {
@@ -387,21 +502,17 @@ function handleHashRoute(animate = false) {
     return;
   }
 
-  if (window.location.hash === '#home') {
-    if (animate) flowTo('home', () => showScreen('home'));
-    else showScreen('home');
+  if (/^#\/vibe\/?$/.test(window.location.hash)) {
+    showResultRoute(animate);
     return;
   }
 
-  if (!window.location.hash || window.location.hash === '#') {
-    const target = state.activeVibe ? 'vibe' : 'home';
-    if (animate) flowTo(target, () => showScreen(target));
-    else showScreen(target);
+  if (window.location.hash === '#home' || !window.location.hash || window.location.hash === '#') {
+    showHomeRoute(animate);
     return;
   }
 
-  if (animate) flowTo('home', () => showScreen('home'));
-  else showScreen('home');
+  showHomeRoute(animate);
 }
 
 function sharePageUrl(vibeKey) {
@@ -466,6 +577,38 @@ async function shareCurrentVibe() {
   }
 }
 
+async function shareVibeFromResult() {
+  const vibeKey = state.activeVibe;
+  if (!vibeKey || !vibeShareSlugs[vibeKey]) return;
+
+  const config = vibeThemes[vibeKey];
+  const url = sharePageUrl(vibeKey);
+  clearVibeShareFeedback();
+  closeVibeMenu(true);
+
+  if (typeof navigator.share === 'function') {
+    try {
+      await navigator.share({
+        title: translateText(config.title),
+        text: translateText('Узнай, какой вайб у тебя сегодня!'),
+        url,
+      });
+      return;
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+      console.error('Native vibe sharing failed.', error);
+    }
+  }
+
+  try {
+    await copyShareText(url);
+    setVibeShareFeedback('Скопировано!');
+  } catch (error) {
+    console.error('Vibe share clipboard fallback failed.', error);
+    setVibeShareFeedback('Не удалось поделиться. Попробуй ещё раз.');
+  }
+}
+
 function cancelVibeCreation() {
   creationSequence += 1;
   stopMotionTimeline(creationTimeline);
@@ -506,13 +649,6 @@ function initSkyMaps() {
   window.addEventListener('pointermove', onResultPointerMove, { passive: true });
   document.documentElement.addEventListener('pointerleave', resetParallax);
   window.addEventListener('blur', resetParallax);
-
-  if (vibeMap) {
-    vibeMap.addEventListener('pointerdown', onMapPointerDown);
-    vibeMap.addEventListener('pointermove', onMapPointerMove);
-    vibeMap.addEventListener('pointerup', onMapPointerUp);
-    vibeMap.addEventListener('pointercancel', onMapPointerUp);
-  }
 }
 
 function setCreationData() {
@@ -536,9 +672,6 @@ function setCreationData() {
     cameraY: 0,
     parallaxX: 0,
     parallaxY: 0,
-    dragX: 0,
-    dragY: 0,
-    dragHeld: false,
   });
 }
 
@@ -626,6 +759,7 @@ function handoffToResult(sequence, vibeKey, instant) {
 
   const swap = () => {
     if (sequence !== creationSequence) return;
+    setResultRoute();
     renderVibe(vibeKey);
     if (screens.vibe) screens.vibe.style.transition = 'none';
     showScreen('vibe');
@@ -667,9 +801,6 @@ function playResultReveal(fromRect) {
       cameraY: 0,
       parallaxX: 0,
       parallaxY: 0,
-      dragX: 0,
-      dragY: 0,
-      dragHeld: false,
     });
   }
 
@@ -735,7 +866,7 @@ function playResultReveal(fromRect) {
 }
 
 /* ------------------------------------------------------------------------- */
-/* Result map interaction: pointer parallax and decorative drag              */
+/* Result map interaction: desktop pointer parallax                          */
 /* ------------------------------------------------------------------------- */
 
 const finePointerQuery = typeof window.matchMedia === 'function'
@@ -749,12 +880,6 @@ const pointerState = {
   y: 0,
   raf: 0,
   last: 0,
-  dragActive: false,
-  dragId: null,
-  dragStartX: 0,
-  dragStartY: 0,
-  dragX: 0,
-  dragY: 0,
 };
 
 function clampUnit(value) {
@@ -763,8 +888,8 @@ function clampUnit(value) {
 
 function updateLabelOffset() {
   if (!vibeMap) return;
-  const x = pointerState.x * 5 - pointerState.dragX * 9.6;
-  const y = pointerState.y * 5 - pointerState.dragY * 9.6;
+  const x = pointerState.x * 5;
+  const y = pointerState.y * 5;
   vibeMap.style.setProperty('--label-parallax-x', `${x.toFixed(2)}px`);
   vibeMap.style.setProperty('--label-parallax-y', `${y.toFixed(2)}px`);
 }
@@ -814,72 +939,11 @@ function resetParallax() {
 
 function onResultPointerMove(event) {
   if (!screens.vibe.classList.contains('active')) return;
-  if (reducedMotionPref() || pointerState.dragActive) return;
+  if (reducedMotionPref()) return;
   if (finePointerQuery && !finePointerQuery.matches) return;
   pointerState.targetX = clampUnit((event.clientX / Math.max(window.innerWidth, 1) - 0.5) * 2);
   pointerState.targetY = clampUnit((event.clientY / Math.max(window.innerHeight, 1) - 0.5) * 2);
   requestParallax();
-}
-
-function onMapPointerDown(event) {
-  if (reducedMotionPref()) return;
-  if (event.pointerType === 'mouse' && event.button !== 0) return;
-  pointerState.dragActive = true;
-  pointerState.dragId = event.pointerId;
-  pointerState.dragStartX = event.clientX;
-  pointerState.dragStartY = event.clientY;
-  pointerState.dragX = 0;
-  pointerState.dragY = 0;
-  if (resultRenderer) resultRenderer.setVisual({ dragX: 0, dragY: 0, dragHeld: true });
-  updateLabelOffset();
-  if (vibeMap && typeof vibeMap.setPointerCapture === 'function') {
-    try { vibeMap.setPointerCapture(event.pointerId); } catch (error) { }
-  }
-}
-
-function onMapPointerMove(event) {
-  if (!pointerState.dragActive || event.pointerId !== pointerState.dragId) return;
-  const x = clampUnit((event.clientX - pointerState.dragStartX) / 90);
-  const y = clampUnit((event.clientY - pointerState.dragStartY) / 90);
-  pointerState.dragX = x;
-  pointerState.dragY = y;
-  if (resultRenderer) resultRenderer.setVisual({ dragX: x, dragY: y, dragHeld: true });
-  updateLabelOffset();
-  if (event.cancelable) event.preventDefault();
-}
-
-function onMapPointerUp(event) {
-  if (!pointerState.dragActive) return;
-  if (event.pointerId !== undefined && event.pointerId !== pointerState.dragId) return;
-  pointerState.dragActive = false;
-  pointerState.dragId = null;
-
-  const release = () => {
-    pointerState.dragX = 0;
-    pointerState.dragY = 0;
-    if (resultRenderer) resultRenderer.setVisual({ dragX: 0, dragY: 0, dragHeld: false });
-    updateLabelOffset();
-  };
-
-  if (motionState.enabled && (pointerState.dragX || pointerState.dragY)) {
-    const proxy = { x: pointerState.dragX, y: pointerState.dragY };
-    motionState.gsap.to(proxy, {
-      x: 0,
-      y: 0,
-      duration: 0.9,
-      ease: 'none',
-      onUpdate: () => {
-        pointerState.dragX = proxy.x;
-        pointerState.dragY = proxy.y;
-        if (resultRenderer) resultRenderer.setVisual({ dragX: proxy.x, dragY: proxy.y, dragHeld: true });
-        updateLabelOffset();
-      },
-      onComplete: release,
-    });
-    return;
-  }
-
-  release();
 }
 
 function stopVibeInteraction() {
@@ -892,12 +956,8 @@ function stopVibeInteraction() {
   pointerState.targetY = 0;
   pointerState.x = 0;
   pointerState.y = 0;
-  pointerState.dragActive = false;
-  pointerState.dragId = null;
-  pointerState.dragX = 0;
-  pointerState.dragY = 0;
   if (resultRenderer) {
-    resultRenderer.setVisual({ parallaxX: 0, parallaxY: 0, dragX: 0, dragY: 0, dragHeld: false });
+    resultRenderer.setVisual({ parallaxX: 0, parallaxY: 0 });
   }
   updateLabelOffset();
 }
@@ -1164,12 +1224,15 @@ function determineVibe() {
     recordSkyDay(chosen);
   } catch (error) {
   }
-  try {
-    const today = localDateKey();
-    state.skyHistory = readSkyHistory().filter((entry) => entry.date < today);
-  } catch (error) {
-    state.skyHistory = [];
-  }
+  loadSkyHistory();
+
+  saveResult({
+    vibe: chosen,
+    ranked,
+    point,
+    top: state.activeTop,
+    answers: state.answers,
+  });
 
   startVibeCreation(chosen);
 }
@@ -1377,9 +1440,7 @@ function performReturn() {
   state.historyVisible = true;
   state.shareVibeKey = null;
   delete screens.share.dataset.vibe;
-  if (window.location.hash) {
-    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-  }
+  replaceHash('');
   flowTo('home', () => showScreen('home'));
 }
 
@@ -1388,17 +1449,20 @@ vibeMenuToggle.addEventListener('click', () => {
   vibeMenu.hidden = isOpen;
   vibeMenuToggle.setAttribute('aria-expanded', String(!isOpen));
   if (!isOpen) {
+    clearVibeShareFeedback();
     animateMenuOpen(vibeMenu);
     vibeMenu.querySelector('[role="menuitem"]')?.focus();
   }
 });
 
 vibeReturnAction.addEventListener('click', performReturn);
-vibeShareAction.addEventListener('click', () => {
-  const vibeKey = state.activeVibe;
-  closeVibeMenu();
-  if (!vibeKey || !vibeShareSlugs[vibeKey]) return;
-  window.location.hash = `/share/${vibeShareSlugs[vibeKey]}`;
+vibeShareAction.addEventListener('click', shareVibeFromResult);
+if (vibeSoundAction) vibeSoundAction.addEventListener('click', toggleSound);
+document.querySelectorAll('#vibe-menu [data-language]').forEach((button) => {
+  button.addEventListener('click', () => {
+    setLanguage(button.dataset.language);
+    closeVibeMenu(true);
+  });
 });
 shareButton.addEventListener('click', shareCurrentVibe);
 window.addEventListener('hashchange', () => handleHashRoute(true));
@@ -1414,6 +1478,7 @@ window.addEventListener('vibe-language-change', (event) => {
     renderResultHistory();
   }
   shareFeedback.textContent = '';
+  clearVibeShareFeedback();
 });
 
 let labelResizeTimer = null;
@@ -1484,6 +1549,10 @@ if (profileToggle && profileMenu) {
   });
 }
 
+if (profileSound) {
+  profileSound.addEventListener('click', toggleSound);
+}
+
 function reducedMotionPref() {
   const forced = document.documentElement.dataset.motion;
   if (forced === 'force') return false;
@@ -1492,6 +1561,7 @@ function reducedMotionPref() {
 }
 
 initI18n('ru');
+updateSoundControls();
 renderQuestion();
 initSkyMaps();
 initWipe({ reducedMotion: reducedMotionPref });

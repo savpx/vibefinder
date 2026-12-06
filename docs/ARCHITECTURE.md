@@ -59,14 +59,17 @@ a change specifically requires a different one.
    headline and lead name the nearest stars, followed by the atmosphere
    description. When past days exist, a toggle under the map shows or hides
    their dotted trail; on a first visit the history strip is absent entirely.
+   The result lives at `#/vibe` and is restored from the saved record on reload.
 5. **Share:** a stable hash route displays a share card for the selected
-   atmosphere, with a small map that lights only the leader star. The native
-   share API is used when available; otherwise the app copies a share message
-   and URL to the clipboard.
+   atmosphere, with a small map that lights only the leader star. The result
+   menu shares the same URL in one step: the native share API when available,
+   otherwise the clipboard. A direct `#/share/` load keeps the share card and
+   its own share button.
 
-The quiz state exists in memory only. Answers and the current result are not
-saved across reloads. The result history keeps one point per local day under
-`vibefinder:sky:history:v1`.
+The quiz answers stay in memory for the current run, but the last completed
+result is saved under `vibefinder:result:v1` so `#/vibe` survives a reload. A
+malformed record is discarded and falls back to home. The result history keeps
+one point per local day under `vibefinder:sky:history:v1`.
 
 ## Current feature status
 
@@ -86,7 +89,7 @@ js/sfx.js                   Web Audio interface blips (no files, no library)
 js/motion.js                GSAP feature detection, reduced-motion policy,
                             timeline helpers
 js/sky-map.js               Sky map geometry, generated result copy, pixel
-                            canvas renderer, drag visuals, share mini-map
+                            canvas renderer, share mini-map
 js/starfield.js             Home and survey starfield, typewriter, press boost
 js/wipe.js                  4 px-cell diagonal pixel wipe for home -> survey
 js/intro.js                 First-visit black curtain and skip behavior
@@ -96,6 +99,7 @@ js/data/scoring.js          Score calculation, ranking, adaptive next question
 js/data/themes.js           Atmosphere metadata and share-slug mapping
 js/data/skyAnchors.js       Fixed 14-star anchor table for the sky map
 js/data/history.js          One-point-per-day result history and storage guard
+js/data/result.js           Saved last result and its validation guard
 js/vendor/                  Locally vendored GSAP plus its license notice
 img/                        Favicons, touch icon, README screenshots
 fonts/pressstart2p/         Local Press Start 2P WOFF2 subsets and OFL licence
@@ -161,8 +165,10 @@ The `state` object in `js/app.js` stores:
 - `shareVibeKey`: the key currently rendered on the share screen.
 
 `surveyLocked` prevents double submissions while an answer transition is in
-progress. Creation timelines, result timelines, the sky-map renderers, pointer
-parallax, and drag state are explicitly cleaned up when leaving their screens.
+progress. Creation timelines, result timelines, the sky-map renderers and
+pointer parallax are explicitly cleaned up when leaving their screens. The
+result map is not draggable; on a fine pointer it only follows the cursor with
+a small parallax.
 
 ### Main flow functions
 
@@ -172,17 +178,21 @@ parallax, and drag state are explicitly cleaned up when leaving their screens.
 - `applyAnswer()` records a history snapshot, stores the choice, selects the
   next question, and finishes the quiz after the last answer.
 - `determineVibe()` calls `rankVibes()`, `computePoint()`, records today's
-  history entry, and starts the creation sequence.
+  history entry, saves the result for `#/vibe`, and starts the creation
+  sequence.
 - `startVibeCreation()` builds the creation timeline or the reduced-motion
   fallback.
-- `handoffToResult()` renders the result, swaps screens in one frame, and starts
-  the result reveal.
+- `handoffToResult()` renders the result, sets the `#/vibe` route, swaps screens
+  in one frame, and starts the result reveal.
 - `renderVibe()` writes the description, generated copy, labels, history, and
   renderer data. There is no body palette class: the share card is tinted
   through `#share-screen[data-vibe]`, and the result stays pure black.
 - `formatResult()` renders the localized headline, lead, screen-reader text, and
   the three map labels. It runs again on `vibe-language-change`.
-- `handleHashRoute()` handles `#/share/<slug>` and `#home`.
+- `restoreStoredResult()` rebuilds the result state from the saved record,
+  renders it, and settles the map without replaying the creation sequence.
+- `handleHashRoute()` handles `#/share/<slug>`, `#/vibe`, and `#home`. The home
+  route never jumps to a saved result automatically.
 - `performReturn()` resets result/quiz state and returns to the home screen.
 
 ## Question data and scoring
@@ -341,7 +351,8 @@ size, follows the score), dotted hairlines, one pink marker with a pixel-built
 glow sprite, and past days as small squares joined by a dotted path. Marker and
 line positions are pixel-rounded and update at display rate. There is no idle
 breathing, no timer and no frame loop after `settle()`; the result screen is
-completely static until the user moves or drags the map.
+completely static until the pointer moves, which only shifts the sky and labels
+by a few pixels on a fine pointer.
 
 At ≥900 px the result shell is centred inside the screen's 110 px top / 26 px
 bottom padding, so it sits slightly below the viewport centre; the map grows to
@@ -355,6 +366,12 @@ uses `text-wrap: pretty`.
 list at 90 entries. Every storage access is guarded: a blocked or corrupt store
 behaves like an empty history, with no banner and no throw. A direct
 `#/share/...` load never records a run.
+
+`js/data/result.js` stores the last completed result under
+`vibefinder:result:v1` (schema version, vibe id, ranked ids with normalized
+scores, point, named stars, answers, and a timestamp). `readResult()` checks
+every field before returning; a malformed record is removed and treated as
+missing, so `#/vibe` falls back to home instead of rendering a broken sky.
 
 The result map is optional decoration. If `getContext('2d')` returns null, the
 canvas is hidden and the heading, labels, and text remain.
@@ -386,6 +403,11 @@ re-rendered on `vibe-language-change`. Those containers are marked
 `data-no-i18n` so the exact-string observer never caches an English sentence as
 a Russian source. Do not add sentence fragments to `translationCatalog`; only
 the 14 atmosphere titles are looked up there for the map labels.
+
+The home profile menu and the result menu both switch the language. The result
+buttons call `setLanguage()`, which translates the tree and dispatches
+`vibe-language-change`; the app then re-renders the generated copy, map labels,
+and map `aria-label` in place, without a reload.
 
 ## Motion, canvas, and audio
 
@@ -539,6 +561,11 @@ blips, because that preference is about movement, not sound. A missing, blocked,
 or throwing `AudioContext` makes the site silent without logging errors or
 affecting any screen.
 
+The interface sound can be muted from the home profile menu or the result menu.
+`sfx.setEnabled()` persists `'on'`/`'off'` under `vibefinder:sfx:v1`,
+`sfx.isEnabled()` reports the current value, and `play()` returns immediately
+while muted. A blocked store keeps the choice for the current visit only.
+
 ### Library choices
 
 The runtime set is deliberately small because the app is a static, mobile-first
@@ -569,6 +596,8 @@ Existing accessibility behavior includes:
   `#vibe-map` is `data-no-i18n`, so its generated `aria-label` follows the
   active locale;
 - a native history toggle with `aria-pressed`;
+- a result menu with sound and language controls, each a 44 px target; the
+  share action reports clipboard success through a live region;
 - reduced-motion and forced-colors styles;
 - touch targets and layouts adjusted at mobile breakpoints.
 
@@ -658,7 +687,8 @@ not a React application.
 
 Keep `vibeShareSlugs`, `vibeKeysByShareSlug`, `sharePageUrl()`, and
 `handleHashRoute()` in sync. Test a direct URL such as
-`/#/share/night-walk`, a valid slug, and an unknown slug.
+`/#/share/night-walk`, a valid slug, and an unknown slug, plus reloading a
+saved `/#/vibe` and opening `/#/vibe` with no record.
 
 **Change an animation**
 
@@ -688,41 +718,57 @@ Keep `vibeShareSlugs`, `vibeKeysByShareSlug`, `sharePageUrl()`, and
    description, labels, and history state.
 4. Switch the language from the profile menu on the home screen, then complete
    the quiz and check the result: the generated sentence and the map's accessible
-   name must follow the locale, as must the headline, lead, and labels. The home
-   title is already complete in the new language. Switch back to Russian on home
-   and confirm a new run produces Russian copy.
-5. Open the result menu, return home, and share the result. Verify that the
-   hash route loads directly (no marker, no history write), the share map lights
-   only the leader star, the share card has the wordmark and the return control,
-   and an invalid slug shows the unknown-vibe state.
-6. Toggle «Прошлые дни · N» and confirm the dotted history layer appears and
+   name must follow the locale, as must the headline, lead, and labels. Open the
+   result menu, switch to English and back to Russian, and confirm the visible
+   copy, map labels, description, and menu items all change in place. The home
+   title is already complete in the new language.
+5. Open the result menu and share in one step. With a native share sheet the
+   browser receives the `#/share/<slug>` URL; without it the URL is copied and
+   «Скопировано!» appears under the menu button. The screen must stay on the
+   result, not navigate to the share card. Then open a direct
+   `#/share/night-walk` URL (no marker, no history write), confirm the share
+   map lights only the leader star, the card has the wordmark and the return
+   control, and an invalid slug shows the unknown-vibe state.
+6. Reload on `#/vibe` and confirm the same headline, lead, labels, and marker
+   position return. Replace `vibefinder:result:v1` with invalid JSON (and then
+   with a wrong vibe id), reload `#/vibe`, and confirm the site lands on home
+   with no console error and the bad record removed. Opening the plain home URL
+   must never jump to a stored result.
+7. Toggle the sound item in the home profile menu and in the result menu.
+   Confirm the label and `aria-checked`/`aria-pressed` change, every blip stops
+   immediately, the choice survives a reload, and unmuting brings the blips
+   back.
+8. Toggle «Прошлые дни · N» and confirm the dotted history layer appears and
    disappears. On a fresh store confirm the history strip and toggle are absent
    entirely (no empty-state text).
-7. Drag the result map, release it, and confirm the layers return without a
-   stuck offset. Check pointer parallax on a fine pointer and none on touch.
-8. Check `?motion=off`, `?motion=on`, `?motion=force`, `?intro=full`,
-   `?intro=short`, and `?intro=none`. `?motion=off` must show a complete static
-   home and result with no wipe and no typewriter. `?motion=force` must still
-   run CSS animations, the caret and the starfield even when the OS asks for
-   reduced motion.
-9. Check 360, 768, and 1440 px widths for clipping, label overlap, and a
-   horizontal scrollbar. At 360 the result order is tag → headline → lead → map
-   → description → history, and only the leader map label is shown. The survey
-   panel top must vary by no more than 4 px across the ten questions. Wipe cells
-   must stay 4×4 at every width. Confirm there are no scanline/grain overlays and
-   an empty region samples `#000`. Check keyboard focus visibility, the heading
-   focus after each answer, the first-item focus when a menu opens, and
-   `prefers-reduced-motion`.
-10. Temporarily block `js/vendor/gsap.min.js` and confirm the static creation
+9. Press and drag on the result map with a mouse and with touch: the map must
+   not take a drag offset and must not snap back. On a fine pointer the sky and
+   labels still follow the cursor with a small parallax; under
+   `?motion=off` or OS reduced motion there is no parallax.
+10. Check `?motion=off`, `?motion=on`, `?motion=force`, `?intro=full`,
+    `?intro=short`, and `?intro=none`. `?motion=off` must show a complete static
+    home and result with no wipe and no typewriter. `?motion=force` must still
+    run CSS animations, the caret and the starfield even when the OS asks for
+    reduced motion.
+11. Check 360, 768, and 1440 px widths for clipping, label overlap, and a
+    horizontal scrollbar. At 360 the result order is tag → headline → lead → map
+    → description → history, and only the leader map label is shown; every
+    result-menu control must be at least 44 px. The survey panel top must vary
+    by no more than 4 px across the ten questions. Wipe cells must stay 4×4 at
+    every width. Confirm there are no scanline/grain overlays and an empty
+    region samples `#000`. Check keyboard focus visibility, the heading focus
+    after each answer, the first-item focus when a menu opens, and
+    `prefers-reduced-motion`.
+12. Temporarily block `js/vendor/gsap.min.js` and confirm the static creation
     and result remain usable (no invisible controls). Temporarily remove or
     throw from `window.AudioContext` and confirm the interface stays silent and
     usable.
-11. Let the result settle, then check that no animation frame or timer keeps
+13. Let the result settle, then check that no animation frame or timer keeps
     running (DevTools Performance: the page should go idle).
-12. During the reveal, count updates: the result copy should update ≥30 times/s,
+14. During the reveal, count updates: the result copy should update ≥30 times/s,
     the creation canvas ≥30 times/s, and the wipe should keep 16 steps over about
     360 ms in and 300 ms out.
-13. Click an answer, a button, and the back arrow: each plays one quiet
+15. Click an answer, a button, and the back arrow: each plays one quiet
     synthesized blip, and finishing the quiz plays the `result` arpeggio. The
     network panel shows no `/audio/` or `howler.min.js` request, and the first
     gesture creates exactly one `AudioContext`.

@@ -22,12 +22,49 @@ const ATTACK_S = 0.005;
 const TAIL_S = 0.02;
 const MAX_VOICES = 3;
 const REPEAT_MS = 30;
+const SFX_STORAGE_KEY = 'vibefinder:sfx:v1';
 
 let context = null;
 let master = null;
 let unavailable = false;
 let voices = [];
 const lastPlayed = new Map();
+
+function readEnabled() {
+  try {
+    return window.localStorage.getItem(SFX_STORAGE_KEY) !== 'off';
+  } catch (error) {
+    return true;
+  }
+}
+
+let enabled = readEnabled();
+
+export function isEnabled() {
+  return enabled;
+}
+
+/**
+ * Turn all interface blips on or off and remember the choice. Best-effort:
+ * a blocked store keeps the in-memory value for this page only.
+ */
+export function setEnabled(next) {
+  enabled = Boolean(next);
+  try {
+    window.localStorage.setItem(SFX_STORAGE_KEY, enabled ? 'on' : 'off');
+  } catch (error) {
+    /* A blocked store keeps the toggle working for this visit. */
+  }
+  if (master && context) {
+    try {
+      master.gain.setValueAtTime(enabled ? MASTER_GAIN : 0, context.currentTime);
+    } catch (error) {
+      /* A closed context is already silent. */
+    }
+  }
+  if (enabled) unlock();
+  return enabled;
+}
 
 function ensureContext() {
   if (unavailable) return null;
@@ -42,7 +79,7 @@ function ensureContext() {
   try {
     context = new AudioContextCtor();
     master = context.createGain();
-    master.gain.value = MASTER_GAIN;
+    master.gain.value = enabled ? MASTER_GAIN : 0;
     const filter = context.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.value = FILTER_HZ;
@@ -141,9 +178,11 @@ function scheduleNote(preset, note) {
 
 /**
  * Play one interface blip. Unknown names, unsupported browsers, suspended
- * contexts, a fourth concurrent voice, and repeats within 30 ms are ignored.
+ * contexts, a muted module, a fourth concurrent voice, and repeats within
+ * 30 ms are ignored.
  */
 export function play(name) {
+  if (!enabled) return;
   const preset = PRESETS[name];
   if (!preset || unavailable) return;
 
@@ -166,7 +205,7 @@ export function play(name) {
   }
 }
 
-export const sfx = { play, unlock };
+export const sfx = { play, unlock, setEnabled, isEnabled };
 
 document.addEventListener('pointerdown', unlock, { capture: true, passive: true });
 document.addEventListener('keydown', unlock, { capture: true });

@@ -84,6 +84,8 @@ const translationCatalog = {
   "Открыть меню": "Open menu",
   "Вернуться": "Return",
   "Поделиться моим вайбом": "Share my vibe",
+  "Звук: включён": "Sound: on",
+  "Звук: выключен": "Sound: off",
 
   "МОЙ ВАЙБ СЕГОДНЯ": "MY VIBE TODAY",
   "На главную": "Home",
@@ -241,7 +243,12 @@ export function setLanguage(language) {
   appliedLanguage = language;
   document.documentElement.lang = localeMetadata[language].htmlLang;
   document.querySelectorAll('[data-language]').forEach((option) => {
-    option.setAttribute('aria-pressed', String(option.dataset.language === language));
+    const active = option.dataset.language === language;
+    if (option.getAttribute('role') === 'menuitemradio') {
+      option.setAttribute('aria-checked', String(active));
+    } else {
+      option.setAttribute('aria-pressed', String(active));
+    }
   });
   if (changed) translateTree(document.body);
   document.title = translateText('Vibe Finder');

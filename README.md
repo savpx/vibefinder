@@ -28,9 +28,11 @@ the profile menu.*
   Same answers, same dot. Different mood, different sky.
 - **It remembers where you were.** One point per local day, up to ninety, drawn
   as a dotted trail under the map. It lives in your browser; there is no account
-  and nothing to sync.
+  and nothing to sync. The last result also survives a reload on its own
+  `#/vibe` link, so closing the tab does not throw the sky away.
 - **The share link is the whole card.** Every vibe has a permanent URL like
   `/#/share/night-walk` that opens a small share card tinted to that atmosphere.
+  The result menu can hand that URL to the system share sheet in one step.
 
 ## Ten questions, then the sky
 
@@ -70,7 +72,7 @@ map, its own share slug and its own share-card tint.
 
 ## How it's built
 
-No React, no Vite, no `node_modules`. One HTML file, one CSS file, thirteen ES
+No React, no Vite, no `node_modules`. One HTML file, one CSS file, fourteen ES
 modules, and a locally vendored GSAP that handles the timelines. The site loads
 nothing from a CDN, sets no cookies and runs no analytics.
 
@@ -85,8 +87,10 @@ nothing from a CDN, sets no cookies and runs no analytics.
 - Motion runs on GSAP timelines with a CSS-only fallback, and respects
   `prefers-reduced-motion`, plus `?motion=off`, `?motion=on` and `?intro=none`
   for when you're testing.
-- Russian and English, switched from the profile menu and remembered locally.
-  Generated result copy is built per locale, not patched afterwards.
+- Russian and English, switched from the profile menu or the result menu and
+  remembered locally. Generated result copy is built per locale, not patched
+  afterwards. Interface sounds can be muted from either menu, and the choice
+  survives reloads.
 - Real buttons, focus styles, live regions and a screen-reader description of
   the map. The pixel look is not an excuse for a fake UI.
 
@@ -99,7 +103,7 @@ js/starfield.js         home and survey starfields
 js/sfx.js               Web Audio blips
 js/motion.js            GSAP setup and reduced-motion policy
 js/intro.js, wipe.js   cinematics and the diagonal pixel wipe
-js/data/                questions, scoring, themes, anchors, history
+js/data/                questions, scoring, themes, anchors, history, result
 js/i18n/index.js        Russian/English catalog
 ```
 

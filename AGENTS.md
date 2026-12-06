@@ -1,6 +1,6 @@
 # Vibe Finder — notes for coding agents
 
-A hand-built static site: one HTML file, one CSS file, thirteen ES modules.
+A hand-built static site: one HTML file, one CSS file, fourteen ES modules.
 No framework, no bundler, no `package.json`, no test runner. GSAP is the only
 runtime library and it is vendored under `js/vendor/`.
 
@@ -26,6 +26,9 @@ sky-map renderer, motion, i18n, deployment and the manual smoke test.
 - Preserve the adaptive quiz and scoring semantics, the `?motion=` overrides,
   `prefers-reduced-motion`, keyboard and touch behavior, and the `#/share/`
   routes.
+- A reload of `#/vibe` must restore the saved result from
+  `vibefinder:result:v1`; validate and discard malformed records instead of
+  rendering them. The sound toggle persists under `vibefinder:sfx:v1`.
 - Scope listeners, timers and canvas loops to their screen and clean them up on
   exit. The result renderer must go idle after `settle()`.
 - Bump the relevant `?v=` cache-busting strings when editing assets, vendored
