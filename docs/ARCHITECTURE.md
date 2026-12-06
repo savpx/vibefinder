@@ -162,6 +162,8 @@ The `state` object in `js/app.js` stores:
 - `skyHistory`: past-day entries drawn under the map (today's entry is the
   marker itself).
 - `historyVisible`: whether the past-day layer is shown.
+- `vibeFeedbackTimer`: pending timeout that clears the result share feedback
+  message.
 - `shareVibeKey`: the key currently rendered on the share screen.
 
 `surveyLocked` prevents double submissions while an answer transition is in
@@ -432,9 +434,9 @@ perform their own runtime checks.
 
 The cinematic intro can be forced with `?intro=full`, `?intro=short`, or
 `?intro=none`. Otherwise it is full on the first visit and short on later home
-visits. It is skipped for share routes and for reduced-motion users unless an
-intro mode is explicitly requested. The visit marker is
-`vibefinder:entrance:v1`.
+visits. It is skipped for share and saved-result (`#/vibe`) routes and for
+reduced-motion users unless an intro mode is explicitly requested. The visit
+marker is `vibefinder:entrance:v1`.
 
 ### Home starfield
 
@@ -547,7 +549,7 @@ handler completes an in-flight reveal when the tab returns.
 Interface sounds are synthesized by `js/sfx.js` with the Web Audio API; there
 are no audio files. The context is created lazily on the first `pointerdown` or
 `keydown` and resumed if suspended, so iOS can start it. Every blip is an
-oscillator with a 5 ms attack and a 60–150 ms decay into a master gain (`0.12`)
+oscillator with a 5 ms attack and a 60–150 ms decay into a master gain (`0.35`)
 and a 3500 Hz lowpass — never a hard cut. Repeats of the same sound within
 30 ms are skipped, and the module never schedules more than three concurrent
 voices. The presets are plain data at the top of the module: `click`

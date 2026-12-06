@@ -1144,8 +1144,9 @@ a {
   pointer-events: none;
 }
 
+/* Keep the status node in the accessibility tree while it is empty. */
 .vibe-share-feedback:empty {
-  display: none;
+  opacity: 0;
 }
 
 @keyframes menu-in {

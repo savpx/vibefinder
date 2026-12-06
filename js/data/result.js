@@ -93,7 +93,9 @@ function sanitizeResult(source) {
 
   const top = sanitizeTop(source.top);
   if (!top) return null;
+  if (!point.noSignal && !top.length) return null;
   const rankedIds = ranked.map((entry) => entry.id);
+  if (!top.every((id) => rankedIds.includes(id))) return null;
   if (!top.every((id, index) => id === rankedIds[index])) return null;
 
   const answers = sanitizeAnswers(source.answers);

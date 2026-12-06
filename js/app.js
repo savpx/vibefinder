@@ -3,7 +3,7 @@ import { questions } from './data/questions.js?v=43';
 import { vibeThemes, vibeShareSlugs, vibeKeysByShareSlug } from './data/themes.js?v=47';
 import { rankVibes, selectNextQuestion, questionIndexById } from './data/scoring.js?v=48';
 import { initI18n, translateText, translateFor, closeLanguageOptions, setLanguage } from './i18n/index.js?v=58';
-import { initCinematicIntro } from './intro.js?v=46';
+import { initCinematicIntro } from './intro.js?v=47';
 import { initMotion, stopMotionTimeline } from './motion.js?v=3';
 import {
   computePoint,
@@ -14,7 +14,7 @@ import {
   skyCalibration,
 } from './sky-map.js?v=10';
 import { read as readSkyHistory, recordDaily as recordSkyDay, localDateKey } from './data/history.js?v=3';
-import { saveResult, readResult } from './data/result.js?v=1';
+import { saveResult, readResult } from './data/result.js?v=2';
 import { SKY_ANCHORS } from './data/skyAnchors.js?v=1';
 import { initStarfield, burstHome } from './starfield.js?v=6';
 import { initWipe, wipeIn, wipeOut, wipeCancel } from './wipe.js?v=2';
@@ -1529,6 +1529,8 @@ if (profileToggle && profileMenu) {
   });
 
   profileMenu.addEventListener('click', (event) => {
+    // The sound item updates in place; closing the menu would drop focus.
+    if (event.target.closest('#profile-sound')) return;
     if (event.target.closest('.profile-menu__item--language')) return;
     if (event.target.closest('.profile-menu__item')) closeProfileMenu();
   });

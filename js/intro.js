@@ -45,7 +45,10 @@ function prefersReducedMotion() {
 }
 
 function isHomeRoute() {
-  return !/^#\/share\/[a-z0-9-]+\/?$/i.test(window.location.hash);
+  const { hash } = window.location;
+  if (/^#\/share\/[a-z0-9-]+\/?$/i.test(hash)) return false;
+  if (/^#\/vibe\/?$/.test(hash)) return false;
+  return true;
 }
 
 function forcedMode() {
